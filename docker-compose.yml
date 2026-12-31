@@ -1,0 +1,50 @@
+# Four small services that only share a database file. Any of them can stop without affecting the others;
+# in particular, blocking does not depend on collection or payments.
+
+x-service: &service
+  image: algohole
+  build: .
+  env_file: .env
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  # Lets the unprivileged user open ports below 1024 inside the container.
+  sysctls: { net.ipv4.ip_unprivileged_port_start: 0 }
+  # Look up names directly, so nothing here depends on AlgoHole's own DNS being up.
+  dns: [1.1.1.1, 9.9.9.9]
+  logging: { driver: json-file, options: { max-size: 5m, max-file: "3" } }
+
+services:
+  dns:
+    <<: *service
+    command: node src/dns/main.ts
+    ports:
+      - "${LAN_IP:?Set LAN_IP in .env}:${DNS_HOST_PORT:-53}:53/udp"
+      - "${LAN_IP}:${DNS_HOST_PORT:-53}:53/tcp"
+    volumes: ["data:/data"]
+    healthcheck: { test: [CMD, node, src/dns/health.ts], interval: 30s, timeout: 5s, start_period: 20s }
+
+  collector:
+    <<: *service
+    command: node src/collector/main.ts
+    ports:
+      - "${SINK_IP:-${LAN_IP}}:80:80"
+      - "${SINK_IP:-${LAN_IP}}:443:443"
+    volumes: ["data:/data", "ca:/ca"]   # only this service can read the certificate authority's key
+
+  pay:
+    <<: *service
+    command: node src/pay/main.ts
+    ports: ["${LAN_IP}:8402:8402"]
+    volumes: ["data:/data"]
+
+  admin:
+    <<: *service
+    command: node src/admin/main.ts
+    ports: ["${LAN_IP}:8403:8403"]
+    volumes: ["data:/data"]
+
+volumes:
+  data:
+  ca:

@@ -1,0 +1,16 @@
+# Gives the collector its own address on your network, for machines where ports 80 and 443 are taken.
+# In .env, set COMPOSE_FILE=docker-compose.yml:docker-compose.own-ip.yml and the four values used below.
+services:
+  collector:
+    ports: !reset []
+    networks:
+      lan: { ipv4_address: "${SINK_IP:?Set SINK_IP to a free address on your network}" }
+
+networks:
+  lan:
+    driver: ipvlan
+    driver_opts: { parent: "${LAN_INTERFACE:?Set LAN_INTERFACE, e.g. eth0}" }
+    ipam:
+      config:
+        - subnet: "${LAN_SUBNET:?Set LAN_SUBNET, e.g. 192.168.1.0/24}"
+          gateway: "${LAN_GATEWAY:?Set LAN_GATEWAY, the address of your router}"

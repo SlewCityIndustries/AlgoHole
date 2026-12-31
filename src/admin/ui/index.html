@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AlgoHole</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>AlgoHole</h1>
+  <nav id="tabs" hidden>
+    <button data-tab="activity">Activity</button>
+    <button data-tab="blocking">Blocking</button>
+    <button data-tab="passes">Ad passes</button>
+    <button data-tab="sales">Sales</button>
+    <button data-tab="settings">Settings</button>
+  </nav>
+  <button id="logout" class="quiet" hidden>Sign out</button>
+</header>
+<main>
+  <p id="message" role="status" hidden></p>
+  <p id="default-password" hidden>This page still has the default password, which anyone can look up. <button id="go-password">Change it</button></p>
+
+  <form id="login" hidden>
+    <label>Admin password <input name="token" type="password" autocomplete="current-password" required></label>
+    <button>Sign in</button>
+    <p class="hint">The first password is AlgoHole, unless ADMIN_TOKEN was set in .env.</p>
+  </form>
+
+  <section id="activity" hidden>
+    <dl id="numbers"></dl>
+    <ul id="warnings"></ul>
+    <form id="filter" class="row">
+      <label>Domain <input name="domain" placeholder="doubleclick.net"></label>
+      <label>Device <input name="client" placeholder="192.168.1.20"></label>
+      <label>Type <select name="kind"><option value="">All</option><option value="dns">Lookups</option><option value="tls">HTTPS attempts</option><option value="http">Full requests</option></select></label>
+      <button>Show</button>
+    </form>
+    <div class="scroll"><table>
+      <thead><tr><th>Time</th><th>Type</th><th>Device</th><th>Domain</th><th>Details</th><th></th></tr></thead>
+      <tbody id="events"></tbody>
+    </table></div>
+    <div class="row"><button id="older" class="quiet">Older</button><button id="wipe" class="danger">Delete all records</button></div>
+  </section>
+
+  <section id="blocking" hidden>
+    <h2>Your own rules</h2>
+    <p class="hint">A rule also covers subdomains and overrides the lists. Allow wins over block. A regular expression goes between slashes, like /^ads?[0-9]+\./</p>
+    <form id="add-rule" class="row">
+      <label>Domain <input name="domain" required placeholder="ads.example.com"></label>
+      <label>Action <select name="action"><option value="block">Block</option><option value="allow">Allow</option></select></label>
+      <button>Add</button>
+    </form>
+    <div class="scroll"><table><tbody id="rules"></tbody></table></div>
+    <h2>Names on your network</h2>
+    <form id="add-host" class="row">
+      <label>Name <input name="name" required placeholder="nas.example.com"></label>
+      <label>Address <input name="ip" required placeholder="192.168.1.5"></label>
+      <button>Add</button>
+    </form>
+    <div class="scroll"><table><tbody id="hosts"></tbody></table></div>
+    <h2>Blocklists</h2>
+    <form id="add-list" class="row">
+      <label class="wide">Web address <input name="url" type="url" required placeholder="https://..."></label>
+      <button>Add</button>
+      <button type="button" id="refresh" class="quiet">Refresh all now</button>
+    </form>
+    <div class="scroll"><table>
+      <thead><tr><th>On</th><th>List</th><th>Names</th><th>Updated</th><th></th></tr></thead>
+      <tbody id="lists"></tbody>
+    </table></div>
+  </section>
+
+  <section id="passes" hidden>
+    <h2>Let ads through without payment</h2>
+    <form id="add-pass" class="row">
+      <label>Device <input name="client" required placeholder="192.168.1.20 or all"></label>
+      <label>Hours <input name="hours" type="number" min="0" step="any" value="1" required></label>
+      <button>Allow</button>
+    </form>
+    <p class="hint">0 hours means no end. "all" pauses blocking for everyone.</p>
+    <h2>Passes</h2>
+    <div class="scroll"><table>
+      <thead><tr><th>Device</th><th>Status</th><th>Until</th><th>Source</th><th>Transaction</th><th></th></tr></thead>
+      <tbody id="grants"></tbody>
+    </table></div>
+  </section>
+
+  <section id="sales" hidden>
+    <h2>Where payments go</h2>
+    <ul id="wallet"></ul>
+    <p class="hint">Change it in .env with PAY_TO (Algorand) and EVM_PAY_TO (Ethereum chains).</p>
+    <h2>Sales</h2>
+    <div class="scroll"><table>
+      <thead><tr><th>Time</th><th>Sold</th><th>Amount</th><th>Buyer</th><th>Transaction</th><th>Details</th></tr></thead>
+      <tbody id="sold"></tbody>
+    </table></div>
+  </section>
+
+  <section id="settings" hidden>
+    <form id="settings-form">
+      <fieldset><legend>Selling held data</legend>
+        <label class="check"><input type="checkbox" name="sellData"> Sell access to held data</label>
+        <label>Price per request <input name="dataPrice" inputmode="decimal" required></label>
+        <label>Records per request <input name="dataBatch" type="number" min="1" max="1000" required></label>
+        <label class="check"><input type="checkbox" name="sellRaw"> Sell unmasked data</label>
+        <p class="hint">Unmasked data shows buyers each device's address, the exact pages visited and request contents. Cookie values, logins and tokens are never sold.</p>
+      </fieldset>
+      <fieldset><legend>Charging to allow ads</legend>
+        <label class="check"><input type="checkbox" name="allowAdsEnabled"> Let devices pay to see ads</label>
+        <label>Price per pass <input name="allowAdsPrice" inputmode="decimal" required></label>
+        <label>Hours per pass (0 = no end) <input name="allowAdsHours" type="number" min="0" step="any" required></label>
+        <label>Who can buy <select name="allowAdsTarget"><option value="self">A device, for itself</option><option value="any">Anyone, for any device</option></select></label>
+      </fieldset>
+      <fieldset><legend>Blocking and records</legend>
+        <label>Blocked domains <select name="blockMode"><option value="sink">Lead to the collector (records requests)</option><option value="null">Lead nowhere (records lookups only)</option></select></label>
+        <p class="hint">If Chrome keeps asking to access devices on the local network, choose "Lead nowhere".</p>
+        <label>Never record these devices <input name="noLogClients" placeholder="192.168.1.20, 192.168.1.21"></label>
+        <label>Keep records for (days) <input name="retentionDays" type="number" min="1" max="3650" required></label>
+      </fieldset>
+      <button>Save</button>
+    </form>
+    <form id="password-form">
+      <fieldset><legend>Admin password</legend>
+        <label>Current password <input name="current" type="password" autocomplete="current-password" required></label>
+        <label>New password <input name="next" type="password" autocomplete="new-password" minlength="8" maxlength="200" required></label>
+        <label>New password again <input name="again" type="password" autocomplete="new-password" required></label>
+        <p class="hint">At least 8 characters. Everyone else is signed out. Scripts that use the old password need the new one.</p>
+      </fieldset>
+      <button>Change password</button>
+    </form>
+    <p id="ca" hidden><a href="/ca.crt">Download the HTTPS certificate</a> for devices you want to intercept.</p>
+  </section>
+</main>
+</body>
+</html>
