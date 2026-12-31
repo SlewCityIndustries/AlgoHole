@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>AlgoHole</title>
+  <!-- An A dropping into a hole. The clip hides what is below the hole's front edge. -->
+  <clipPath id="c"><path d="M0 0H64V45H57A25 10 0 0 1 7 45H0Z"/></clipPath>
+  <rect width="64" height="64" rx="14" fill="#0b6e69"/>
+  <ellipse cx="32" cy="45" rx="25" ry="10" fill="#052e2c"/>
+  <path d="M12 62 32 13 52 62" fill="none" stroke="#fff" stroke-width="8.5" stroke-linejoin="round" clip-path="url(#c)"/>
+</svg>

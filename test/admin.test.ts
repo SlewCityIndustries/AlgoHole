@@ -52,6 +52,9 @@ test("admin API", async () => {
   assert.equal((await call("POST", "/api/grants", { client: "everyone", hours: 1 })).status, 400);
   assert.equal((await (await call("DELETE", "/api/events")).json()).deleted, 3);
   assert.match((await app.request("/")).headers.get("content-security-policy")!, /default-src 'self'/);
+  const png = await app.request("/icon-180.png");
+  assert.equal(png.headers.get("content-type"), "image/png");
+  assert.equal(Buffer.from(await png.arrayBuffer()).toString("latin1", 1, 4), "PNG");
 });
 
 test("admin password: starts as AlgoHole, can be changed and reset", async () => {

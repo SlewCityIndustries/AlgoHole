@@ -15,8 +15,8 @@ import { type WalletName, readWallets, writeWallets } from "../pay/wallets.ts";
 import { type AdminPassword, DEFAULT_PASSWORD } from "./password.ts";
 
 const UI = join(import.meta.dirname, "ui");
-const FILES: Record<string, string> = { "/": "index.html", "/app.js": "app.js", "/style.css": "style.css" };
-const TYPES: Record<string, string> = { html: "text/html; charset=utf-8", js: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8" };
+const FILES: Record<string, string> = { "/": "index.html", "/app.js": "app.js", "/style.css": "style.css", "/icon.svg": "icon.svg", "/icon-180.png": "icon-180.png" };
+const TYPES: Record<string, string> = { html: "text/html; charset=utf-8", js: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8", svg: "image/svg+xml", png: "image/png" };
 const COOKIE = "algohole";
 
 class BadRequest extends Error {}
@@ -40,7 +40,7 @@ export function createAdminApp({ db, password, caFile }: { db: Db; password: Adm
   });
 
   for (const [path, file] of Object.entries(FILES)) {
-    app.get(path, (c) => c.body(readFileSync(join(UI, file), "utf8"), 200, { "content-type": TYPES[file.split(".")[1]!]!, "cache-control": "no-cache" }));
+    app.get(path, (c) => c.body(readFileSync(join(UI, file)), 200, { "content-type": TYPES[file.split(".")[1]!]!, "cache-control": "no-cache" }));
   }
   app.get("/health", (c) => c.text("ok"));
   // Public on purpose: phones need to fetch it, and a certificate is not a secret.

@@ -1,3 +1,5 @@
+<img src="src/admin/ui/icon.svg" alt="" width="96">
+
 # AlgoHole
 
 A network-wide ad and tracker blocker that also keeps the tracking data it intercepts and sells
