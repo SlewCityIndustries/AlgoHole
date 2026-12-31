@@ -132,6 +132,8 @@ These are only in `.env`:
 
 | Setting | Default | Meaning |
 |---|---|---|
+| `PUBLIC_DOMAIN` | none | Internet name to [sell outside your network](#selling-outside-your-network) under |
+| `PUBLIC_PROXY`, `PUBLIC_HTTPS_PORT` | builtin, 8443 | `own` if you have a reverse proxy already; port of the built-in one |
 | `EVM_NETWORKS` | Base | Ethereum chains to accept USDC on, such as `eip155:8453,eip155:42161`. Your facilitator must support them |
 | `DEVELOPER_FEE`, `DEVELOPER_FEE_TO` | 0.001, SlewCity | USDC added to each Algorand sale for AlgoHole's developer, and the address it goes to. `0` turns it off |
 | `X402_NETWORK` | mainnet | `mainnet` is real money. Set `testnet` to try things out with play money |
@@ -190,8 +192,22 @@ subdomains), `since`, `until`, and `after` (pass `nextAfter` to get the next bat
 
 ### Selling outside your network
 
-Put an HTTPS reverse proxy in front of port **8402 only**. Never expose 53, 80, 443 or 8403. Through a proxy only data can be
-bought; passes have to be bought from inside the network (or with `ALLOW_ADS_TARGET=any`, by anybody).
+This needs a name on the internet and an HTTPS reverse proxy. AlgoHole brings the proxy; `deploy.sh` asks for the name, or set
+it later as `PUBLIC_DOMAIN` in `.env` and run `./deploy.sh` again. Then:
+
+1. Point the name's DNS record at your public address. At Cloudflare choose "DNS only", or the certificate cannot be issued.
+2. In your router, forward TCP port 443 to `LAN_IP` port 8443 (`PUBLIC_HTTPS_PORT`). Forward nothing else, above all not 53 or 8403.
+
+The certificate arrives by itself within a minute or so; `docker compose logs proxy` shows how it goes. Check from outside,
+for example with a phone on mobile data: `https://algohole.example.com/` shows what is on offer.
+
+Without `deploy.sh`, also set `COMPOSE_PROFILES=public` in `.env` before `docker compose up -d`.
+
+**You already have a reverse proxy?** Set `PUBLIC_PROXY=own` and add `proxy/nginx.conf` to it, with your name and `LAN_IP` filled in.
+
+Only `/` and `/v1/data` can be reached this way. Ad passes are bought from inside the network: with `ALLOW_ADS_TARGET=any`, a
+stranger could otherwise pay to switch off blocking for everybody. Buyers need an x402 wallet or program; a browser does not
+bring up a payment window.
 
 ## Blocklists
 

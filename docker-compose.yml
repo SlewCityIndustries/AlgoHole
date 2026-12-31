@@ -45,6 +45,26 @@ services:
     ports: ["${LAN_IP}:8403:8403"]
     volumes: ["data:/data"]
 
+  # Lets buyers on the internet reach the data for sale. deploy.sh starts it once PUBLIC_DOMAIN is set in .env.
+  proxy:
+    image: caddy:2-alpine
+    profiles: [public]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    dns: [1.1.1.1, 9.9.9.9]
+    environment: { PUBLIC_DOMAIN: "${PUBLIC_DOMAIN:-}" }
+    ports: ["${LAN_IP}:${PUBLIC_HTTPS_PORT:-8443}:443"]
+    volumes:
+      - ./proxy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data               # the certificate
+      - caddy-config:/config
+    logging: { driver: json-file, options: { max-size: 5m, max-file: "3" } }
+
 volumes:
   data:
   ca:
+  caddy-data:
+  caddy-config:

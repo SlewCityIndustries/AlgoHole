@@ -1,0 +1,25 @@
+# The built-in reverse proxy: lets buyers on the internet reach the data for sale, and nothing else.
+# It gets and renews the certificate by itself. deploy.sh starts it once PUBLIC_DOMAIN is set in .env.
+{
+	admin off
+	auto_https disable_redirects
+}
+
+{$PUBLIC_DOMAIN} {
+	tls {
+		issuer acme {
+			# Port 80 is not forwarded here. Let's Encrypt checks the name over port 443 instead.
+			disable_http_challenge
+		}
+	}
+
+	@offered path / /v1/data
+	handle @offered {
+		reverse_proxy pay:8402
+	}
+
+	# No ad passes from outside: with ALLOW_ADS_TARGET=any a stranger could switch off blocking for everybody.
+	handle {
+		respond 404
+	}
+}

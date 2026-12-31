@@ -139,7 +139,14 @@ export async function createPayApp({ db, cfg, payTo, facilitator, evm = [], fee:
     console.error("pay:", err);
     return c.json({ error: "Something went wrong" }, 500);
   });
-  app.use(async (c, next) => { c.set("settings", readSettings(db)); await next(); });
+  app.use(async (c, next) => {
+    // Behind a reverse proxy the request arrives by plain HTTP. The payment terms must name the address the buyer used.
+    if (c.req.header("x-forwarded-proto") === "https" && c.req.url.startsWith("http:")) {
+      c.req.raw = new Request(c.req.url.replace("http:", "https:"), c.req.raw);
+    }
+    c.set("settings", readSettings(db));
+    await next();
+  });
 
   // ---- Free: what is on offer -------------------------------------------------------------------------------
   app.get("/", (c) => {

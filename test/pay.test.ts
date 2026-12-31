@@ -41,6 +41,16 @@ test("asks for payment and gives nothing away", async (t) => {
   assert.equal(now!.amount, "250000", "a new price applies at once");
 });
 
+test("behind an HTTPS proxy the terms name the https address, and paying works", async (t) => {
+  const { url } = await setup(t);
+  const headers = { "x-forwarded-proto": "https", "x-forwarded-for": "203.0.113.9" };
+  const first = await fetch(`${url}/v1/data?kind=http`, { headers });
+  const ask = decodePaymentRequiredHeader(first.headers.get("payment-required")!);
+  assert.equal(ask.resource!.url, `${url.replace("http:", "https:")}/v1/data?kind=http`);
+  const payment = encodePaymentSignatureHeader({ x402Version: 2, resource: ask.resource, accepted: ask.accepts[0]!, payload: { paymentGroup: ["AA=="], paymentIndex: 0 } });
+  assert.equal((await fetch(`${url}/v1/data?kind=http`, { headers: { ...headers, "payment-signature": payment } })).status, 200);
+});
+
 test("a rubbish payment gets nothing", async (t) => {
   const { url, calls } = await setup(t);
   assert.equal((await fetch(`${url}/v1/data`, { headers: { "payment-signature": "rubbish" } })).status, 402);
