@@ -3,9 +3,7 @@ import { isValidAddress } from "@algorandfoundation/algokit-utils/common";
 import { ALGORAND_MAINNET_CAIP2, ALGORAND_TESTNET_CAIP2, USDC_MAINNET_ASA_ID, USDC_TESTNET_ASA_ID } from "@x402/avm";
 import { env, envInt } from "../shared/config.ts";
 import { type Db, getMeta, setMeta } from "../shared/db.ts";
-
-/** SlewCity's address (slewcity.algo), used until the operator sets PAY_TO. */
-export const DEFAULT_PAY_TO = "SCPNGRT5VK7DQIIVCCCRXKUIVTPCRGWZAYORIED3YE2H33OWHQAEUX6GCM";
+import { checkWallet } from "./wallets.ts";
 
 /** One way to pay: a coin on a chain, and who receives it. */
 export interface Coin {
@@ -62,13 +60,13 @@ export function toUnits(amount: string, decimals: number): bigint {
 }
 
 /**
- * PAY_TO can be an address or an NFD name such as slewcity.algo. A name is looked up once and then remembered:
+ * The operator can give an address or an NFD name such as slewcity.algo. A name is looked up once and then remembered:
  * if it ever points somewhere else (sold, expired, or the lookup service was tampered with) payments keep going
  * to the remembered address and the admin page shows a warning.
  */
 export async function resolvePayTo(db: Db, payTo: string): Promise<{ address: string; warning: string | null }> {
   if (isValidAddress(payTo)) return { address: payTo, warning: null };
-  if (!/^([a-z0-9]{1,27}\.){1,2}algo$/.test(payTo)) throw new Error(`PAY_TO "${payTo}" is neither an Algorand address nor a .algo name`);
+  payTo = checkWallet("payTo", payTo);
   const key = `nfd ${payTo}`;
   const remembered = getMeta<string>(db, key);
   try {
@@ -79,7 +77,7 @@ export async function resolvePayTo(db: Db, payTo: string): Promise<{ address: st
     if (nfd.name !== payTo || nfd.expired || !address || !isValidAddress(address)) throw new Error(`${payTo} has no usable deposit address`);
     if (!remembered) setMeta(db, key, address);
     else if (remembered !== address) {
-      return { address: remembered, warning: `${payTo} now points to ${address}. Payments still go to ${remembered}. To switch, set PAY_TO to the new address.` };
+      return { address: remembered, warning: `${payTo} now points to ${address}. Payments still go to ${remembered}. To switch, enter the new address itself under Settings.` };
     }
     return { address, warning: null };
   } catch (err) {

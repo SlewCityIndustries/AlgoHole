@@ -47,6 +47,12 @@ export function isLocalIp(ip: string): boolean {
   return ip === "::1" || /^f[cd][0-9a-f]{2}:/.test(ip) || /^fe[89ab][0-9a-f]:/.test(ip);
 }
 
+/** Today's date where the operator lives (set TZ, e.g. America/Chicago; without it, UTC). */
+export function today(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 /** Run once on Ctrl-C or "docker stop". */
 export function onShutdown(fn: () => void): void {
   let done = false;

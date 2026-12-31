@@ -4,7 +4,8 @@ import { decodePaymentRequiredHeader, encodePaymentSignatureHeader } from "@x402
 import { resolvePayTo, toUnits } from "../src/pay/algorand.ts";
 import { createPayApp } from "../src/pay/app.ts";
 import { developerFee } from "../src/pay/fee.ts";
-import { DEFAULT_EVM_PAY_TO, evmCoins } from "../src/pay/evm.ts";
+import { evmCoins } from "../src/pay/evm.ts";
+import { DEFAULT_EVM_PAY_TO, DEFAULT_PAY_TO, readWallets, writeWallets } from "../src/pay/wallets.ts";
 import { openDb } from "../src/shared/db.ts";
 import { writeSettings } from "../src/shared/settings.ts";
 import { CFG, SELLER, fakeFacilitator, listen, sampleDb } from "./helpers.ts";
@@ -12,7 +13,7 @@ import { CFG, SELLER, fakeFacilitator, listen, sampleDb } from "./helpers.ts";
 async function setup(t: TestContext, state = {}, caller = "192.168.1.20", pick = 0, payTo = SELLER) {
   const db = sampleDb();
   const fac = fakeFacilitator(state);
-  const { app } = await createPayApp({ db, cfg: CFG, payTo, facilitator: fac.client, evm: evmCoins("testnet"), fee: developerFee(CFG.usdc), clientIp: () => caller });
+  const { app } = await createPayApp({ db, cfg: CFG, payTo, facilitator: fac.client, evm: evmCoins("testnet", DEFAULT_EVM_PAY_TO), fee: developerFee(CFG.usdc), clientIp: () => caller });
   const url = await listen(t, app);
   /** Asks for the price, then repeats the call with a payment in the right format. */
   const buy = async (path: string, method = "GET") => {
@@ -162,18 +163,28 @@ test("the same price can be paid in USDC on Base", async (t) => {
   assert.deepEqual({ ...sale }, { network: "eip155:84532", asset: accepts[1]!.asset, amount: "250000" });
 });
 
-test("the operator's Ethereum address: default, own, off, and mistyped", (t) => {
-  t.after(() => { delete process.env.EVM_PAY_TO; delete process.env.EVM_NETWORKS; });
+test("the operator's addresses: default, .env, then the admin page", (t) => {
+  t.after(() => { for (const name of ["PAY_TO", "EVM_PAY_TO", "EVM_NETWORKS"]) delete process.env[name]; });
+  const db = openDb(":memory:");
   const own = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
-  assert.deepEqual(evmCoins("mainnet").map((c) => [c.network, c.payTo]), [["eip155:8453", DEFAULT_EVM_PAY_TO]]);
-  process.env.EVM_PAY_TO = own;
-  process.env.EVM_NETWORKS = "eip155:8453,eip155:42161";
-  assert.deepEqual(evmCoins("mainnet").map((c) => c.payTo), [own, own]);
-  assert.throws(() => evmCoins("testnet"), /does not fit/);
-  process.env.EVM_PAY_TO = own.replace("fCD6", "FCD6");
-  assert.throws(() => evmCoins("mainnet"), /not a valid/);
+  const algo = "ZMFK2OI7ZBD2U27ISERZC4S6LKM6WMFJPZQ4MYNJDZ2VNBNMBA67RA22AA";
+  assert.deepEqual(readWallets(db), { payTo: { value: DEFAULT_PAY_TO, source: "default" }, evmPayTo: { value: DEFAULT_EVM_PAY_TO, source: "default" } });
   process.env.EVM_PAY_TO = "off";
-  assert.deepEqual(evmCoins("mainnet"), []);
+  assert.deepEqual(readWallets(db).evmPayTo, { value: "off", source: "env" });
+  writeWallets(db, { payTo: ` ${algo} `, evmPayTo: own.toLowerCase() });
+  assert.deepEqual(readWallets(db), { payTo: { value: algo, source: "page" }, evmPayTo: { value: own, source: "page" } });
+  // One wrong character fails the checksum, and then the other address does not change either.
+  assert.throws(() => writeWallets(db, { payTo: "slewcity.algo", evmPayTo: own.replace("fCD6", "FCD6") }), /not a valid/);
+  assert.throws(() => writeWallets(db, { payTo: algo.replace("ZMFK", "ZMFL") }), /neither/);
+  assert.equal(readWallets(db).payTo.value, algo);
+  writeWallets(db, { evmPayTo: "" });
+  assert.equal(readWallets(db).evmPayTo.source, "env", "empty goes back to .env");
+
+  assert.deepEqual(evmCoins("mainnet", own).map((c) => [c.network, c.payTo]), [["eip155:8453", own]]);
+  process.env.EVM_NETWORKS = "eip155:8453,eip155:42161";
+  assert.deepEqual(evmCoins("mainnet", own).map((c) => c.payTo), [own, own]);
+  assert.throws(() => evmCoins("testnet", own), /does not fit/);
+  assert.deepEqual(evmCoins("mainnet", "off"), []);
 });
 
 test("the developer fee: announced once the operator has an own address, and required on Algorand only", async (t) => {

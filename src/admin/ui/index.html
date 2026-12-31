@@ -91,7 +91,7 @@
   <section id="sales" hidden>
     <h2>Where payments go</h2>
     <ul id="wallet"></ul>
-    <p class="hint">Change it in .env with PAY_TO (Algorand) and EVM_PAY_TO (Ethereum chains).</p>
+    <p class="hint">Change your addresses under Settings.</p>
     <h2>Sales</h2>
     <div class="scroll"><table>
       <thead><tr><th>Time</th><th>Sold</th><th>Amount</th><th>Buyer</th><th>Transaction</th><th>Details</th></tr></thead>
@@ -121,6 +121,16 @@
         <label>Keep records for (days) <input name="retentionDays" type="number" min="1" max="3650" required></label>
       </fieldset>
       <button>Save</button>
+    </form>
+    <form id="wallets-form">
+      <fieldset><legend>Where you get paid</legend>
+        <label>Algorand address or .algo name <input name="payTo" autocomplete="off" spellcheck="false" placeholder="Empty: SlewCity gets paid"></label>
+        <p class="hint">The account must have opted in to USDC. With your own address, buyers on Algorand also send a small fee to AlgoHole's developer on top of your price. See Sales.</p>
+        <label>Address on Ethereum chains <input name="evmPayTo" autocomplete="off" spellcheck="false" placeholder="Empty: SlewCity gets paid"></label>
+        <p class="hint">Starts with 0x. Enter "off" to accept Algorand only.</p>
+        <label>Admin password <input name="password" type="password" autocomplete="current-password" required></label>
+      </fieldset>
+      <button>Save addresses</button>
     </form>
     <form id="password-form">
       <fieldset><legend>Admin password</legend>

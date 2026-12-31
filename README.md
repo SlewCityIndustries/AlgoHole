@@ -28,38 +28,36 @@ AlgoHole runs on its own and needs no other ad blocker. You need:
 - An always-on 64-bit Linux machine, such as a Raspberry Pi 4 or 5, a mini PC or a server, with about 1 GB of free memory.
 - A fixed address for it on your network. Most routers call this a DHCP reservation or static lease.
 
-**1. Install Docker**, if `docker compose version` does not work yet. Then log out and back in:
-
-    curl -fsSL https://get.docker.com | sh
-    sudo usermod -aG docker $USER
-
-**2. Download AlgoHole:**
+**1. Download and start it:**
 
     git clone https://github.com/SlewCityIndustries/AlgoHole.git
     cd AlgoHole
-    cp .env.example .env
+    ./deploy.sh
 
-**3. Edit `.env`** (`nano .env`):
+The script offers to install Docker if it is missing, asks for this machine's address, looks for port clashes, and starts
+everything. At the end it shows the address of the admin page.
 
-- `LAN_IP`: this machine's address, which `hostname -I` shows first.
-- `PAY_TO` and `EVM_PAY_TO`: your own addresses. Left empty, sales go to SlewCity, see [Who gets paid](#who-gets-paid).
-- `SELL_DATA=false` if you only want the ad blocker. It is `true` to begin with, so read
-  [what buyers see](#what-is-recorded-and-what-buyers-see) first.
+**2. Sign in** at `http://LAN_IP:8403` with the password `AlgoHole`. **Change it right away** under **Settings**: everybody
+knows this one, and the page shows which sites your devices look up.
 
-**4. Start it:**
+**3. Decide about selling**, also under **Settings**. It is on to begin with, and sales go to SlewCity until you enter your own
+addresses under "Where you get paid". Read [what buyers see](#what-is-recorded-and-what-buyers-see) and
+[Who gets paid](#who-gets-paid), or switch "Sell access to held data" off if you only want the ad blocker.
 
-    docker compose up -d --build
+**4. Check it.** After a few minutes "Names on blocklists" should be around 6 million. From another device:
 
-If a port is taken, see [Ports already in use](#ports-already-in-use).
-
-**5. Check it.** Open `http://LAN_IP:8403` and sign in with the password `AlgoHole`. **Change it right away** under
-**Settings**: everybody knows this one, and the page shows which sites your devices look up. After a few minutes "Names on blocklists" should be around 6 million.
-From another device:
-
-    nslookup doubleclick.net LAN_IP     # answers LAN_IP (or 0.0.0.0 with BLOCK_MODE=null): blocked
+    nslookup doubleclick.net LAN_IP     # answers LAN_IP, or 0.0.0.0 without the collector: blocked
     nslookup wikipedia.org LAN_IP       # answers normally
 
-**6. Point your network at it**, as described next. Until then nothing on your network changes.
+**5. Point your network at it**, as described next. Until then nothing on your network changes.
+
+### Install by hand
+
+`deploy.sh` does no more than this, with checks:
+
+    curl -fsSL https://get.docker.com | sh      # if Docker is missing
+    cp .env.example .env                        # then set LAN_IP to this machine's address, and TZ
+    docker compose up -d --build
 
 ### Point your devices at it
 
@@ -76,8 +74,8 @@ From another device:
 - **53:** `systemd-resolved` is no problem, since AlgoHole only uses `LAN_IP`. Another DNS server on the same
   machine has to be stopped first. To try AlgoHole next to it, set `DNS_HOST_PORT=5300` and test with `nslookup -port=5300`.
 - **80 and 443** (another web server), two choices:
-  - Set `BLOCK_MODE=null` and start only `docker compose up -d dns pay admin`. Blocking is just as good, but only lookups are
-    recorded.
+  - Go without the collector. `deploy.sh` does this by itself. By hand, set `BLOCK_MODE=null` and run
+    `docker compose up -d --build dns pay admin`. Blocking is just as good, but only lookups are recorded.
   - Give the collector its own address on your network with `docker-compose.own-ip.yml`. In `.env`:
 
         COMPOSE_FILE=docker-compose.yml:docker-compose.own-ip.yml
@@ -96,11 +94,11 @@ blocklists, or 500 MB with only the first two. The log is written in batches to 
 
 ### Update, stop, remove
 
-    git pull && docker compose up -d --build     # update; settings and records are kept
+    git pull && ./deploy.sh                      # update; settings and records are kept
     docker compose down                          # stop
     docker compose down -v                       # stop and delete all records, settings and lists
 
-If you run without the collector, end the update command with `dns pay admin`. Before you stop AlgoHole, set your router's DNS server back to what it was, or devices cannot find websites.
+Before you stop AlgoHole, set your router's DNS server back to what it was, or devices cannot find websites.
 
 ### Forgot the password
 
@@ -121,16 +119,19 @@ saved on the page, the page wins.
 | `ALLOW_ADS_TARGET` | self | `self`: a device buys for itself. `any`: anyone buys for any device, or `all` |
 | `SELL_DATA`, `SELL_RAW` | true, false | Whether data is sold, and whether unmasked. See below |
 | `ADMIN_TOKEN` | AlgoHole | The first admin password |
+| `PAY_TO` | SlewCity | Your Algorand address or `.algo` name. It must have opted in to USDC |
+| `EVM_PAY_TO` | SlewCity | Your address on Ethereum chains, or `off` to accept Algorand only |
 | `NO_LOG_CLIENTS`, `RETENTION_DAYS` | none, 30 | Devices never recorded; how long records are kept |
 
-These are only in `.env`, so that nobody with the admin password can redirect your money:
+Saving a payment address takes the admin password once more, and does not work while that is still the default one: whoever has
+the password can redirect your sales.
+
+These are only in `.env`:
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `PAY_TO` | SlewCity | Your Algorand address or `.algo` name. It must have opted in to USDC |
-| `EVM_PAY_TO` | SlewCity | Your address on Ethereum chains, or `off` to accept Algorand only |
 | `EVM_NETWORKS` | Base | Ethereum chains to accept USDC on, such as `eip155:8453,eip155:42161`. Your facilitator must support them |
-| `DEVELOPER_FEE` | 0.001 | USDC added to each Algorand sale for AlgoHole's developer. `0` turns it off |
+| `DEVELOPER_FEE`, `DEVELOPER_FEE_TO` | 0.001, SlewCity | USDC added to each Algorand sale for AlgoHole's developer, and the address it goes to. `0` turns it off |
 | `X402_NETWORK` | mainnet | `mainnet` is real money. Set `testnet` to try things out with play money |
 | `FACILITATOR_URL` | GoPlausible | One or more x402 facilitators, separated by commas, including your own. One must support Algorand |
 | `X402_ASSET_ID`, `_DECIMALS`, `_NAME` | USDC | Charge in another Algorand coin. This turns Ethereum chains off |
@@ -139,16 +140,16 @@ These are only in `.env`, so that nobody with the admin password can redirect yo
 
 **Until you set your own addresses, your sales go to SlewCity**, which makes AlgoHole:
 `SCPNGRT5VK7DQIIVCCCRXKUIVTPCRGWZAYORIED3YE2H33OWHQAEUX6GCM` on Algorand (slewcity.algo) and
-`0x3dAB71c13dA6D527a310A48B016696CA799dbB6d` on Ethereum chains. Set `PAY_TO` and `EVM_PAY_TO`, both of them, to get paid
-yourself. The admin page shows under **Sales** where payments go.
+`0x3dAB71c13dA6D527a310A48B016696CA799dbB6d` on Ethereum chains. Enter both of your own addresses under
+**Settings** to get paid yourself. **Sales** shows where payments go.
 
-Once `PAY_TO` is yours, each Algorand sale also sends 0.001 USDC to SlewCity. The buyer pays it on top of your price, so
+Once the Algorand address is yours, each Algorand sale also sends 0.001 USDC to SlewCity. The buyer pays it on top of your price, so
 you always receive the full price. Both transfers are one atomic group: either both happen or neither does. The offer
 at `/` and every 402 answer state the fee. Sales on Ethereum chains carry none, because a standard x402 payment there can
 only have one recipient.
 
 A `.algo` name is looked up on first start and its address is then remembered. If the name later points elsewhere, the
-admin page warns and payments keep going to the remembered address. To switch, set `PAY_TO` to the new address itself.
+admin page warns and payments keep going to the remembered address. To switch, enter the new address itself.
 
 ## Buy something
 
@@ -266,7 +267,16 @@ Everything on the page can be scripted with `Authorization: Bearer <admin passwo
     curl -H "Authorization: Bearer $TOKEN" -X PUT -d '{"dataPrice":"0.002"}' http://LAN_IP:8403/api/settings
     curl -H "Authorization: Bearer $TOKEN" -X POST -d '{"domain":"ads.example.com","action":"block"}' http://LAN_IP:8403/api/rules
 
-Also: `GET /api/events` (`domain`, `client`, `kind`, `before`), `/api/hosts`, `/api/lists`, `/api/grants`, `/api/sales`. See `src/admin/app.ts`.
+Also: `GET` and `POST /api/blocking` (`{"enabled":false,"minutes":5}` pauses blocking), `GET /api/events` (`domain`, `client`, `kind`, `before`), `/api/hosts`, `/api/lists`, `/api/grants`, `/api/sales`. See `src/admin/app.ts`.
+
+## Home Assistant
+
+`home-assistant/install.sh` adds AlgoHole to a Home Assistant that runs in Docker on the same machine. It saves a backup of
+`configuration.yaml`, then adds sensors, a switch for blocking and a "pause" command to it, and the admin password to `secrets.yaml`:
+
+    sh home-assistant/install.sh NAME_OF_THE_HOME_ASSISTANT_CONTAINER
+
+Then check the configuration and restart Home Assistant. Anywhere else, copy the lines from `home-assistant/algohole.yaml` by hand.
 
 ## Development
 

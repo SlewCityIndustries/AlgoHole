@@ -1,15 +1,18 @@
-// The developer fee. Until an operator sets PAY_TO, Algorand sales go to SlewCity, which makes AlgoHole. Once they
+// The developer fee. Until an operator sets their own address, Algorand sales go to SlewCity, which makes AlgoHole. Once they
 // do, sales go to them, and each one also sends 0.001 USDC to SlewCity.
 //
 // It is an atomic transfer. The buyer signs two transfers in one transaction group, the price to the operator and
 // the fee to the developer, and Algorand carries out both or neither. The 402 answer announces it as
 // extra.developerFee, and payments without it are refused before any money moves. On Ethereum chains there is no
 // fee: a standard x402 payment there can only have one recipient.
+//
+// Its amount and address come from .env only. The admin page shows them but cannot change them.
 import { decodeSignedTransaction } from "@algorandfoundation/algokit-utils/transact";
 import { isValidAddress } from "@algorandfoundation/algokit-utils/common";
 import { decodeTransaction, isExactAvmPayload } from "@x402/avm";
 import { env } from "../shared/config.ts";
-import { DEFAULT_PAY_TO, toUnits } from "./algorand.ts";
+import { toUnits } from "./algorand.ts";
+import { DEFAULT_PAY_TO } from "./wallets.ts";
 
 export interface DeveloperFee { asset: string; amount: string; payTo: string }
 

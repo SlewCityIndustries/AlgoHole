@@ -7,9 +7,11 @@ import { type Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { secureHeaders } from "hono/secure-headers";
 import { type Db, type EventRow, activateGrant, eventWhere, getMeta, setMeta, transaction } from "../shared/db.ts";
+import { today } from "../shared/config.ts";
 import { isDomain, ruleRegex } from "../dns/blocklist.ts";
 import { isHostName } from "../dns/local.ts";
 import { readSettings, writeSettings } from "../shared/settings.ts";
+import { type WalletName, readWallets, writeWallets } from "../pay/wallets.ts";
 import { type AdminPassword, DEFAULT_PASSWORD } from "./password.ts";
 
 const UI = join(import.meta.dirname, "ui");
@@ -103,12 +105,47 @@ export function createAdminApp({ db, password, caFile }: { db: Db; password: Adm
     return c.json({ ok: true });
   });
 
+  // Where sales are paid to. Being signed in is not enough to redirect money: it takes the password again, and a
+  // private one. The developer fee is shown on the page but can only be changed in .env.
+  app.get("/api/wallets", (c) => c.json(readWallets(db)));
+  app.put("/api/wallets", async (c) => {
+    const { password: given, ...changes } = await body(c);
+    for (const [name, value] of Object.entries(changes)) {
+      need(["payTo", "evmPayTo"].includes(name) && typeof value === "string", `Unknown or invalid field "${name}"`);
+    }
+    need(!password.isDefault, "Change the default admin password first. Otherwise anyone on your network could redirect your payments.");
+    const refused = refuse(c, given, 403);
+    if (refused) return refused;
+    try { transaction(db, () => writeWallets(db, changes as Partial<Record<WalletName, string>>)); } catch (err) { throw new BadRequest((err as Error).message); }
+    return c.json(readWallets(db));
+  });
+
+  // Blocking as a whole is off while a pass for "all" is active.
+  const blocking = () => db.prepare("SELECT 1 FROM grants WHERE client = 'all' AND status = 'active' AND (expires_at IS NULL OR expires_at > ?)").get(Date.now()) === undefined;
+  app.get("/api/blocking", (c) => c.json({ enabled: blocking() }));
+  app.post("/api/blocking", async (c) => {
+    const { enabled, minutes = 0 } = await body(c);
+    need(typeof enabled === "boolean", "enabled must be true or false");
+    need(typeof minutes === "number" && minutes >= 0 && minutes <= 525_600, "minutes must be a number from 0 (until switched on again) to 525600");
+    transaction(db, () => {
+      // Passes that somebody paid for keep running.
+      db.prepare("UPDATE grants SET status = 'revoked' WHERE client = 'all' AND status = 'active' AND source = 'admin'").run();
+      if (enabled) return;
+      const { lastInsertRowid } = db.prepare("INSERT INTO grants (client, created_at, hours, source, status) VALUES ('all', ?, ?, 'admin', 'pending')")
+        .run(Date.now(), (minutes as number) / 60);
+      activateGrant(db, Number(lastInsertRowid));
+    });
+    return c.json({ enabled: blocking() });
+  });
+
   app.get("/api/status", (c) => {
-    const today = db.prepare("SELECT queries, blocked FROM counters WHERE day = ?").get(new Date().toISOString().slice(0, 10));
+    const counts = db.prepare("SELECT queries, blocked FROM counters WHERE day = ?").get(today());
     const dns = getMeta<{ at: number }>(db, "dns_status");
     return c.json({
-      today: today ?? { queries: 0, blocked: 0 },
+      today: counts ?? { queries: 0, blocked: 0 },
       records: db.prepare("SELECT COUNT(*) AS n FROM events").get()!.n,
+      devices: db.prepare("SELECT COUNT(DISTINCT client) AS n FROM events WHERE ts > ?").get(Date.now() - 86_400_000)!.n,
+      blocking: blocking(),
       dns: dns ? { ...dns, running: Date.now() - dns.at < 60_000 } : null,
       collector: getMeta(db, "collector_status") ?? null,
       payments: getMeta(db, "pay_status") ?? null,

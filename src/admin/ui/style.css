@@ -41,7 +41,8 @@ tbody tr:last-child td { border-bottom: 0; }
 td { overflow-wrap: anywhere; min-width: 60px; }
 pre { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; max-height: 320px; overflow-y: auto; }
 fieldset { border: 1px solid var(--line); border-radius: 8px; background: var(--card); margin: 0 0 16px; padding: 14px 18px; display: grid; gap: 12px; justify-items: start; }
-#password-form { margin-top: 28px; }
+#wallets-form, #password-form { margin-top: 28px; }
+#wallets-form label { width: min(100%, 640px); }
 legend { font-weight: 600; padding: 0 6px; }
 fieldset label:not(.check) { width: min(100%, 380px); }
 a { color: var(--accent); }

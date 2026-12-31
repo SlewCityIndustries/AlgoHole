@@ -36,6 +36,19 @@ test("admin API", async () => {
   await call("POST", "/api/grants", { client: "192.168.1.20", hours: 1 });
   await call("DELETE", "/api/grants/2");
   assert.deepEqual((await (await call("GET", "/api/grants")).json()).map((g: { status: string }) => g.status), ["revoked", "revoked"]);
+  const blocking = async (body?: unknown) => (await (await call(body ? "POST" : "GET", "/api/blocking", body)).json()).enabled;
+  assert.equal(await blocking(), true);
+  assert.equal(await blocking({ enabled: false }), false);
+  assert.equal((await (await call("GET", "/api/status")).json()).blocking, false);
+  assert.equal(await blocking({ enabled: true }), true);
+  assert.equal(await blocking({ enabled: false, minutes: 5 }), false);
+  const pause = db.prepare("SELECT expires_at - created_at AS ms FROM grants WHERE status = 'active'").all() as { ms: number }[];
+  assert.equal(pause.length, 1);
+  assert.ok(Math.abs(pause[0]!.ms - 300_000) < 1000);
+  db.prepare("UPDATE grants SET source = 'paid' WHERE status = 'active'").run();
+  assert.equal(await blocking({ enabled: true }), false, "a paid pass is not cancelled");
+  assert.equal((await call("POST", "/api/blocking", { enabled: "no" })).status, 400);
+
   assert.equal((await call("POST", "/api/grants", { client: "everyone", hours: 1 })).status, 400);
   assert.equal((await (await call("DELETE", "/api/events")).json()).deleted, 3);
   assert.match((await app.request("/")).headers.get("content-security-policy")!, /default-src 'self'/);
@@ -80,4 +93,24 @@ test("admin password: starts as AlgoHole, can be changed and reset", async () =>
   AdminPassword.reset(db);
   app = start();
   assert.equal(await status("AlgoHole"), 200);
+});
+
+test("payment addresses need the password again, and a private one", async () => {
+  const db = sampleDb();
+  const own = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+  const start = (initial: string) => {
+    const app = createAdminApp({ db, password: new AdminPassword(db, initial), caFile: "/nonexistent" });
+    return async (body: unknown) => {
+      const res = await app.request("/api/wallets", { method: "PUT", headers: { authorization: `Bearer ${initial}` }, body: JSON.stringify(body) });
+      return [res.status, await res.json()];
+    };
+  };
+  assert.equal((await start("AlgoHole")({ evmPayTo: own, password: "AlgoHole" }))[0], 400);
+  const put = start(token);
+  assert.equal((await put({ evmPayTo: own }))[0], 403, "being signed in is not enough");
+  assert.equal((await put({ evmPayTo: "0x123", password: token }))[0], 400);
+  assert.equal((await put({ developerFeeTo: own, password: token }))[0], 400, "the split is only in .env");
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM settings").get()!.n, 0);
+  const [status, wallets] = await put({ evmPayTo: own, password: token });
+  assert.deepEqual([status, wallets.evmPayTo, wallets.payTo.source], [200, { value: own, source: "page" }, "default"]);
 });

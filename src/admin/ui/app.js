@@ -102,7 +102,7 @@ async function showActivity() {
   const s = await api("GET", "status");
   const share = s.today.queries ? Math.round((100 * s.today.blocked) / s.today.queries) : 0;
   const numbers = {
-    "Lookups today (UTC)": s.today.queries.toLocaleString(), "Blocked today": `${s.today.blocked.toLocaleString()} (${share}%)`,
+    "Lookups today": s.today.queries.toLocaleString(), "Blocked today": `${s.today.blocked.toLocaleString()} (${share}%)`,
     "Names on blocklists": (s.dns?.names ?? 0).toLocaleString(), "Records held": s.records.toLocaleString(),
   };
   $("numbers").replaceChildren(...Object.entries(numbers).map(([k, v]) => el("div", {}, el("dt", { textContent: k }), el("dd", { textContent: v }))));
@@ -188,7 +188,30 @@ async function showSettings() {
     else input.value = Array.isArray(value) ? value.join(", ") : value;
   }
   $("ca").hidden = !status.collector?.intercept;
+  await showWallets();
 }
+async function showWallets() {
+  const wallets = await api("GET", "wallets");
+  for (const [name, { value, source }] of Object.entries(wallets)) $("wallets-form").elements[name].value = source === "default" ? "" : value;
+  return `${wallets.payTo.value} ${wallets.evmPayTo.value}`;
+}
+onSubmit("wallets-form", async (values, form) => {
+  await api("PUT", "wallets", values);
+  form.elements.password.value = "";
+  const wanted = await showWallets();
+  say("Saved. Checking the new addresses...");
+  // The payment service picks them up within seconds and reports back.
+  for (let i = 0; i < 20; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await loadPay();
+    if (pay?.wallets !== wanted) continue;
+    if (pay.error) throw new Error(`Saved, but payments are off: ${pay.error}`);
+    if (!pay.ready) continue;
+    if (pay.warning) throw new Error(`Saved, but: ${pay.warning}`);
+    return say(`Saved. ${pay.coins.map((c) => `Sales on ${c.name} now go to ${c.payTo}`).join(". ")}.`);
+  }
+  throw new Error("Saved, but the payment service has not answered yet. Look at the Sales page in a minute.");
+});
 onSubmit("settings-form", async (values, form) => {
   for (const box of form.querySelectorAll("[type=checkbox]")) values[box.name] = box.checked;
   await api("PUT", "settings", values);

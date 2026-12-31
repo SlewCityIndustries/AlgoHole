@@ -1,6 +1,6 @@
 // DNS service. Everything that involves the database is wrapped so that a database problem can never stop
 // name resolution or blocking.
-import { dataDir, env, envInt, envList, onShutdown, sinkIp } from "../shared/config.ts";
+import { dataDir, env, envInt, envList, onShutdown, sinkIp, today } from "../shared/config.ts";
 import { type Db, addEvent, getMeta, openDb, setMeta, transaction } from "../shared/db.ts";
 import { readSettings } from "../shared/settings.ts";
 import { Blocklist } from "./blocklist.ts";
@@ -48,7 +48,7 @@ function flush(): void {
     for (const e of batch) addEvent(db, { kind: "dns", ...e });
     db.prepare(`INSERT INTO counters (day, queries, blocked) VALUES (?, ?, ?)
       ON CONFLICT (day) DO UPDATE SET queries = queries + excluded.queries, blocked = blocked + excluded.blocked`)
-      .run(new Date().toISOString().slice(0, 10), ...counts);
+      .run(today(), ...counts);
   });
   queue = [];       // only after the write succeeded; otherwise it is tried again
   queries -= counts[0];

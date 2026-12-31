@@ -1,0 +1,74 @@
+# AlgoHole begin
+rest:
+  - resource: http://ALGOHOLE_IP:8403/api/status
+    scan_interval: 30
+    headers:
+      Authorization: !secret algohole_authorization
+    sensor:
+      - name: AlgoHole lookups today
+        unique_id: algohole_lookups_today
+        icon: mdi:dns
+        unit_of_measurement: lookups
+        state_class: total_increasing
+        value_template: "{{ value_json.today.queries }}"
+      - name: AlgoHole blocked today
+        unique_id: algohole_blocked_today
+        icon: mdi:shield-check
+        unit_of_measurement: lookups
+        state_class: total_increasing
+        value_template: "{{ value_json.today.blocked }}"
+      - name: AlgoHole blocked percentage
+        unique_id: algohole_blocked_percentage
+        icon: mdi:percent
+        unit_of_measurement: "%"
+        state_class: measurement
+        value_template: "{{ (100 * value_json.today.blocked / [value_json.today.queries, 1] | max) | round(1) }}"
+      - name: AlgoHole records held
+        unique_id: algohole_records_held
+        icon: mdi:database
+        unit_of_measurement: records
+        state_class: measurement
+        value_template: "{{ value_json.records }}"
+      - name: AlgoHole devices
+        unique_id: algohole_devices
+        icon: mdi:devices
+        unit_of_measurement: devices
+        state_class: measurement
+        value_template: "{{ value_json.devices }}"
+      - name: AlgoHole names on blocklists
+        unique_id: algohole_names_on_blocklists
+        icon: mdi:format-list-bulleted
+        unit_of_measurement: names
+        state_class: measurement
+        value_template: "{{ value_json.dns.names if value_json.dns else 0 }}"
+    binary_sensor:
+      - name: AlgoHole DNS
+        unique_id: algohole_dns
+        device_class: running
+        value_template: "{{ value_json.dns is mapping and value_json.dns.running }}"
+      - name: AlgoHole payments
+        unique_id: algohole_payments
+        device_class: connectivity
+        value_template: "{{ value_json.payments is mapping and value_json.payments.ready }}"
+
+switch algohole:
+  - platform: rest
+    name: AlgoHole blocking
+    unique_id: algohole_blocking
+    resource: http://ALGOHOLE_IP:8403/api/blocking
+    headers:
+      Authorization: !secret algohole_authorization
+      Content-Type: application/json
+    body_on: '{"enabled": true}'
+    body_off: '{"enabled": false}'
+    is_on_template: "{{ value_json.enabled }}"
+
+rest_command:
+  algohole_pause:
+    url: http://ALGOHOLE_IP:8403/api/blocking
+    method: post
+    headers:
+      Authorization: !secret algohole_authorization
+    content_type: application/json
+    payload: '{"enabled": false, "minutes": {{ minutes | default(5) }}}'
+# AlgoHole end
