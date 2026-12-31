@@ -50,35 +50,55 @@ function readLine(line: string, out: ParsedList): void {
   for (const name of names) if (isDomain(name) && name !== "localhost.localdomain") out.exact.push(name);
 }
 
-export interface Verdict { blocked: boolean; allowed: boolean } // allowed: a rule says to let it through
+export interface Verdict {
+  blocked: boolean;
+  allowed: boolean;       // a rule says to let it through
+  fixed: boolean;         // blocked by the operator's own rule or a protective list: a site pass does not unblock it
+}
 
-const inSuffixes = (set: { has(name: string): boolean }, name: string) => {
+export const inSuffixes = (set: { has(name: string): boolean }, name: string) => {
   for (let at = 0; at >= 0; at = name.indexOf(".", at + 1)) {
     if (set.has(at === 0 ? name : name.slice(at + 1))) return true;
   }
   return false;
 };
 
-export class Blocklist {
+/** The names from a group of lists. */
+class Names {
   #exact = new NameSet();
   #suffix = new NameSet();
+  #patterns: RegExp[] = [];
+
+  static async from(lists: ParsedList[]): Promise<Names> {
+    const out = new Names();
+    [out.#exact, out.#suffix] = await Promise.all([NameSet.from(lists.map((l) => l.exact)), NameSet.from(lists.map((l) => l.suffix))]);
+    out.#patterns = [...new Set(lists.flatMap((list) => list.patterns))].map((p) =>
+      new RegExp(`(^|\\.)${p.split(/\*+/).map((s) => s.replaceAll(".", "\\.")).join("[a-z0-9_.-]*")}$`));
+    return out;
+  }
+
+  get size(): number { return this.#exact.size + this.#suffix.size + this.#patterns.length; }
+  has(name: string): boolean { return this.#exact.has(name) || inSuffixes(this.#suffix, name) || this.#patterns.some((p) => p.test(name)); }
+}
+
+export class Blocklist {
+  #names = new Names();
+  #fixed = new Names();                      // from protective lists
   #allowExact = new NameSet();
   #allowSuffix = new NameSet();
-  #patterns: RegExp[] = [];
   #ownBlock = new Set<string>();
   #ownAllow = new Set<string>();
   #ownBlockRegex: RegExp[] = [];
   #ownAllowRegex: RegExp[] = [];
 
-  get size(): number { return this.#exact.size + this.#suffix.size + this.#patterns.length; }
+  get size(): number { return this.#names.size + this.#fixed.size; }
 
-  /** Replace everything that came from downloaded lists. */
-  async setLists(lists: ParsedList[]): Promise<void> {
-    const sets = await Promise.all((["exact", "suffix", "allowExact", "allowSuffix"] as const)
-      .map((key) => NameSet.from(lists.map((list) => list[key]))));
-    [this.#exact, this.#suffix, this.#allowExact, this.#allowSuffix] = sets as [NameSet, NameSet, NameSet, NameSet]; // all at once
-    this.#patterns = [...new Set(lists.flatMap((list) => list.patterns))].map((p) =>
-      new RegExp(`(^|\\.)${p.split(/\*+/).map((s) => s.replaceAll(".", "\\.")).join("[a-z0-9_.-]*")}$`));
+  /** Replace everything that came from downloaded lists. Names on `protective` lists are not for sale. */
+  async setLists(lists: ParsedList[], protective: ParsedList[] = []): Promise<void> {
+    const all = [...lists, ...protective];
+    const [names, fixed, allowExact, allowSuffix] = await Promise.all([Names.from(lists), Names.from(protective),
+      NameSet.from(all.map((l) => l.allowExact)), NameSet.from(all.map((l) => l.allowSuffix))]);
+    [this.#names, this.#fixed, this.#allowExact, this.#allowSuffix] = [names, fixed, allowExact, allowSuffix]; // all at once
   }
 
   /** The operator's own rules: a domain (covers subdomains) or a /regular expression/. They beat the lists; allow beats block. */
@@ -92,9 +112,11 @@ export class Blocklist {
   }
 
   check(name: string): Verdict {
-    if (inSuffixes(this.#ownAllow, name) || this.#ownAllowRegex.some((r) => r.test(name))) return { blocked: false, allowed: true };
-    if (inSuffixes(this.#ownBlock, name) || this.#ownBlockRegex.some((r) => r.test(name))) return { blocked: true, allowed: false };
-    if (this.#allowExact.has(name) || inSuffixes(this.#allowSuffix, name)) return { blocked: false, allowed: true };
-    return { blocked: this.#exact.has(name) || inSuffixes(this.#suffix, name) || this.#patterns.some((p) => p.test(name)), allowed: false };
+    const open = { blocked: false, allowed: true, fixed: false };
+    if (inSuffixes(this.#ownAllow, name) || this.#ownAllowRegex.some((r) => r.test(name))) return open;
+    if (inSuffixes(this.#ownBlock, name) || this.#ownBlockRegex.some((r) => r.test(name))) return { blocked: true, allowed: false, fixed: true };
+    if (this.#allowExact.has(name) || inSuffixes(this.#allowSuffix, name)) return open;
+    const fixed = this.#fixed.has(name);
+    return { blocked: fixed || this.#names.has(name), allowed: false, fixed };
   }
 }

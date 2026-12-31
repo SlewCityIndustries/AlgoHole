@@ -3,8 +3,8 @@
 # AlgoHole
 
 A network-wide ad and tracker blocker that also keeps the tracking data it intercepts and sells
-access to it with [x402](https://github.com/x402-foundation/x402), for USDC on Algorand or Base. Devices can optionally pay to have
-ads let through. Blocking works the same whether or not anyone ever pays.
+access to it with [x402](https://github.com/x402-foundation/x402), for USDC on Algorand or Base. Advertisers can
+optionally pay to have their own domain unblocked, and devices to have all ads let through. Blocking works the same whether or not anyone ever pays.
 
     device --lookup--> dns ---- ordinary names ----> 1.1.1.1 / 9.9.9.9
                         |
@@ -119,6 +119,8 @@ saved on the page, the page wins.
 | `ALLOW_ADS_ENABLED` | false | Whether devices can pay to see ads |
 | `ALLOW_ADS_PRICE`, `ALLOW_ADS_HOURS` | 0.01, 24 | Price and length of a pass. `0` hours = no end, so a one-time fee |
 | `ALLOW_ADS_TARGET` | self | `self`: a device buys for itself. `any`: anyone buys for any device, or `all` |
+| `SITE_ADS_ENABLED` | false | Let advertisers pay to have their domain unblocked for all your devices |
+| `SITE_ADS_PRICE`, `SITE_ADS_HOURS` | 0.01, 24 | Price per domain and how long it lasts. `0` hours = no end |
 | `SELL_DATA`, `SELL_RAW` | true, false | Whether data is sold, and whether unmasked. See below |
 | `ADMIN_TOKEN` | AlgoHole | The first admin password |
 | `PAY_TO` | SlewCity | Your Algorand address or `.algo` name. It must have opted in to USDC |
@@ -173,6 +175,7 @@ Paying takes a wallet signature, which curl cannot make. `examples/buy.ts` does 
     export BUYER_EVM_KEY=0x...
     node examples/buy.ts data "domain=doubleclick.net&kind=http"
     node examples/buy.ts allow-ads
+    node examples/buy.ts unblock "domain=ads.example.com"
 
 It refuses to pay more than 0.02 USDC per call (`MAX_UNITS`, in millionths) plus 0.001 as developer fee (`MAX_FEE_UNITS`). It
 needs no ALGO or ETH, since the facilitator pays network fees.
@@ -186,6 +189,16 @@ does. Without it the payment is refused with `developer_fee_missing` and no mone
 
 **`GET /v1/data`** returns `records`, `count` and `nextAfter`. Filters: `kind` (`dns`, `tls`, `http`), `domain` (with
 subdomains), `since`, `until`, and `after` (pass `nextAfter` to get the next batch). Nothing is charged when no record matches.
+
+**`POST /v1/unblock?domain=ads.example.com`** is for advertisers: it unblocks that domain and its subdomains for every device on the
+network, or adds time. Everything else stays blocked. Nothing is charged for a domain that is not blocked, or not for sale:
+
+- Names on lists against malware, fraud, adult sites and the like are never for sale. The "For sale" column under **Blocking** shows
+  which lists that concerns, and you can change it. A name on several lists has to be for sale on all of them.
+- Neither are domains you blocked yourself. To keep one advertiser out for good, block its domain. To end a pass, use **Passes**.
+
+An ad often needs several domains (the ad server, the pictures, the click counter), and each is bought separately. While a domain is
+unblocked it can also track your devices, and its requests are not recorded.
 
 **`POST /v1/allow-ads`** starts a pass for the calling device, or adds time to its current one. With
 `ALLOW_ADS_TARGET=any`, add `?client=192.168.1.20` or `?client=all`.
@@ -205,7 +218,7 @@ Without `deploy.sh`, also set `COMPOSE_PROFILES=public` in `.env` before `docker
 
 **You already have a reverse proxy?** Set `PUBLIC_PROXY=own` and add `proxy/nginx.conf` to it, with your name and `LAN_IP` filled in.
 
-Only `/` and `/v1/data` can be reached this way. Ad passes are bought from inside the network: with `ALLOW_ADS_TARGET=any`, a
+Only `/`, `/v1/data` and `/v1/unblock` can be reached this way. Passes for devices are bought from inside the network: with `ALLOW_ADS_TARGET=any`, a
 stranger could otherwise pay to switch off blocking for everybody. Buyers need an x402 wallet or program; a browser does not
 bring up a payment window.
 

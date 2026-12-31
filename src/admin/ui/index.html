@@ -70,9 +70,10 @@
       <button type="button" id="refresh" class="quiet">Refresh all now</button>
     </form>
     <div class="scroll"><table>
-      <thead><tr><th>On</th><th>List</th><th>Names</th><th>Updated</th><th></th></tr></thead>
+      <thead><tr><th>On</th><th>For sale</th><th>List</th><th>Names</th><th>Updated</th><th></th></tr></thead>
       <tbody id="lists"></tbody>
     </table></div>
+    <p class="hint">"For sale": advertisers may pay to have names on this list unblocked, if you allow that under Settings. A name that is also on a list without the tick, or that you blocked yourself, is never for sale.</p>
   </section>
 
   <section id="passes" hidden>
@@ -110,8 +111,14 @@
         <label class="check"><input type="checkbox" name="sellRaw"> Sell unmasked data</label>
         <p class="hint">Unmasked data shows buyers each device's address, the exact pages visited and request contents. Cookie values, logins and tokens are never sold.</p>
       </fieldset>
-      <fieldset><legend>Charging to allow ads</legend>
-        <label class="check"><input type="checkbox" name="allowAdsEnabled"> Let devices pay to see ads</label>
+      <fieldset><legend>Advertisers pay to be seen</legend>
+        <label class="check"><input type="checkbox" name="siteAdsEnabled"> Let advertisers pay to have their domain unblocked</label>
+        <label>Price per domain <input name="siteAdsPrice" inputmode="decimal" required></label>
+        <label>Hours per payment (0 = no end) <input name="siteAdsHours" type="number" min="0" step="any" required></label>
+        <p class="hint">Your devices then see ads from that domain, and it can track them. Everything else stays blocked. You can stop it under Passes.</p>
+      </fieldset>
+      <fieldset><legend>Devices pay to see ads</legend>
+        <label class="check"><input type="checkbox" name="allowAdsEnabled"> Let devices pay to see all ads</label>
         <label>Price per pass <input name="allowAdsPrice" inputmode="decimal" required></label>
         <label>Hours per pass (0 = no end) <input name="allowAdsHours" type="number" min="0" step="any" required></label>
         <label>Who can buy <select name="allowAdsTarget"><option value="self">A device, for itself</option><option value="any">Anyone, for any device</option></select></label>

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { Resolver } from "node:dns/promises";
 import { createSocket } from "node:dgram";
 import { type TestContext, test } from "node:test";
-import { Blocklist, parseList } from "../src/dns/blocklist.ts";
+import { Blocklist, inSuffixes, parseList } from "../src/dns/blocklist.ts";
 import { LocalNames } from "../src/dns/local.ts";
 import { NameBag, NameSet } from "../src/dns/nameset.ts";
 import { type DnsDeps, answer, startDns } from "../src/dns/server.ts";
@@ -54,12 +54,12 @@ async function setup(t: TestContext) {
   const blocklist = new Blocklist();
   await blocklist.setLists([await parseList([LIST])]);
   const blocked: string[] = [];
-  const state = { pass: false };
+  const state = { pass: false, sites: [] as string[] };
   const local = new LocalNames();
   local.set([{ name: "laptop.site.example", ip: "192.168.1.250" }, { name: "nas", ip: "192.168.1.5" }, { name: "nas", ip: "fd00::5" }]);
   const deps: DnsDeps = {
     blocklist, local, upstream: new Upstream([`127.0.0.1#${upstream.port}`]), sink: () => "10.0.0.5",
-    adsAllowed: () => state.pass, onQuery: () => {}, onBlocked: (e) => blocked.push(e.domain),
+    adsAllowed: () => state.pass, sitePass: (n) => inSuffixes(new Set(state.sites), n), onQuery: () => {}, onBlocked: (e) => blocked.push(e.domain),
   };
   return { deps, blocklist, blocked, upstream, state };
 }
@@ -103,6 +103,28 @@ test("over the network: blocks, forwards, unmasks aliases, honours passes", asyn
   state.pass = false;
   assert.deepEqual(await r.resolve4("ads.example.com"), ["10.0.0.5"]);
   assert.ok(blocked.includes("shop.example"));
+});
+
+test("a site pass unblocks one domain for everybody, but never what protective lists or the operator block", async (t) => {
+  const { deps, blocklist, state } = await setup(t);
+  await blocklist.setLists([await parseList([LIST])], [await parseList(["bad.tracker.example\nplain.example.net"])]);
+  blocklist.setRules([{ domain: "other.example.com", action: "block" }]);
+  const server = await startDns("127.0.0.1", 0, deps);
+  t.after(server.close);
+  const r = new Resolver({ timeout: 2000, tries: 1 });
+  r.setServers([`127.0.0.1:${server.port}`]);
+  const BLOCKED = ["10.0.0.5"];
+
+  assert.deepEqual(await r.resolve4("a.tracker.example"), BLOCKED);
+  state.sites = ["tracker.example", "plain.example.net", "other.example.com"];
+  assert.deepEqual(await r.resolve4("a.tracker.example", { ttl: true }), [{ address: "9.9.9.9", ttl: 60 }]);
+  assert.deepEqual(await r.resolve4("ads.example.com"), BLOCKED, "other ads stay blocked");
+  assert.deepEqual(await r.resolve4("bad.tracker.example"), BLOCKED, "a dangerous subdomain");
+  assert.deepEqual(await r.resolve4("plain.example.net"), BLOCKED, "on an ordinary and a protective list");
+  assert.deepEqual(await r.resolve4("other.example.com"), BLOCKED, "the operator's own rule");
+  assert.notDeepEqual(await r.resolve4("shop.example").catch((e) => e.code), BLOCKED, "an alias of the paid domain");
+  state.sites = [];
+  assert.deepEqual(await r.resolve4("a.tracker.example"), BLOCKED);
 });
 
 test("ignores the internet, survives rubbish", async (t) => {

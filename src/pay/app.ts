@@ -21,6 +21,7 @@ import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import { isLocalIp, plainIp } from "../shared/config.ts";
 import { type Db, type EventFilter, type EventRow, activateGrant, eventWhere, getMeta, transaction } from "../shared/db.ts";
+import { isDomain } from "../dns/blocklist.ts";
 import { type Settings, readSettings } from "../shared/settings.ts";
 import { type Coin, type PaymentConfig, algorandCoin, toUnits } from "./algorand.ts";
 import { isEvm } from "./evm.ts";
@@ -39,7 +40,7 @@ export interface PayDeps {
   clientIp?: (c: Context) => string;
 }
 
-type Vars = { Variables: { settings: Settings; filter: EventFilter; after: number; target: string; hours: number; grantId: number } };
+type Vars = { Variables: { settings: Settings; filter: EventFilter; after: number; target: string; hours: number; grantId: number; site: string } };
 interface Paid { tx: string; payer: string | null; amount: string; asset: string; network: string }
 
 class BadRequest extends Error {}
@@ -55,6 +56,26 @@ function readFilter(q: Record<string, string>): { filter: EventFilter; after: nu
   const after = Number(q.after ?? 0);
   if (!Number.isSafeInteger(after) || after < 0) throw new BadRequest("after must be a record id");
   return { filter: { kind: q.kind, domain: q.domain?.toLowerCase(), since: time("since"), until: time("until") }, after };
+}
+
+const CHECK_FRESH_MS = 5 * 60_000;     // long enough to ask for the price, sign, and come back to pay
+const MAX_CHECKS = 2000;               // strangers can ask too, so the table must not grow without end
+
+/** Asks the DNS service about a name, through the database. null = no answer, e.g. because it is not running. */
+async function checkName(db: Db, domain: string): Promise<string | null> {
+  const known = () => (db.prepare("SELECT verdict FROM name_checks WHERE domain = ? AND asked_at > ?").get(domain, Date.now() - CHECK_FRESH_MS) as
+    { verdict: string | null } | undefined);
+  if (!known()) {
+    db.prepare("DELETE FROM name_checks WHERE asked_at <= ?").run(Date.now() - CHECK_FRESH_MS);
+    if ((db.prepare("SELECT COUNT(*) AS n FROM name_checks").get() as { n: number }).n >= MAX_CHECKS) return null;
+    db.prepare("INSERT OR IGNORE INTO name_checks (domain, asked_at) VALUES (?, ?)").run(domain, Date.now());
+  }
+  for (let i = 0; i < 25; i++) {
+    const verdict = known()?.verdict;
+    if (verdict) return verdict;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  return null;
 }
 
 /** Connects to the facilitator (fails if it is down) and returns the API. */
@@ -165,6 +186,10 @@ export async function createPayApp({ db, cfg, payTo, facilitator, evm = [], fee:
       allowAds: s.allowAdsEnabled
         ? { endpoint: "POST /v1/allow-ads", price: s.allowAdsPrice, hours: s.allowAdsHours || "no end", for: s.allowAdsTarget === "self" ? "the calling device" : "?client=<ip> or ?client=all" }
         : null,
+      unblock: s.siteAdsEnabled
+        ? { endpoint: "POST /v1/unblock?domain=<your ad domain>", price: s.siteAdsPrice, hours: s.siteAdsHours || "no end",
+            for: "advertisers: every device on this network gets to see what that domain and its subdomains serve" }
+        : null,
     });
   });
 
@@ -194,7 +219,14 @@ export async function createPayApp({ db, cfg, payTo, facilitator, evm = [], fee:
       return c.json({ count: rows.length, nextAfter: rows.at(-1)!.id, records: rows.map(redact) });
     });
 
-  // ---- Paid: let ads through for a while ----------------------------------------------------------------------
+  /** Whatever was not settled, or not confirmed as settled, leaves a trace so the operator can look into it. */
+  const markUnsettled = (c: Context<Vars>) => {
+    const id = c.get("grantId");
+    if (id) db.prepare("UPDATE grants SET status = 'unsettled' WHERE id = ? AND status = 'pending'").run(id);
+  };
+  const until = (expiresAt: number | null) => expiresAt ? new Date(expiresAt).toISOString() : null;
+
+  // ---- Paid: a device sees all ads for a while ----------------------------------------------------------------------
   app.post("/v1/allow-ads",
     async (c, next) => {
       const s = c.get("settings");
@@ -208,21 +240,50 @@ export async function createPayApp({ db, cfg, payTo, facilitator, evm = [], fee:
       c.set("target", target);
       c.set("hours", s.allowAdsHours);
       await next();
-      // Settlement failed, or the facilitator did not say. Keep a trace so the operator can look into it.
-      const id = c.get("grantId");
-      if (id) db.prepare("UPDATE grants SET status = 'unsettled' WHERE id = ? AND status = 'pending'").run(id);
+      markUnsettled(c);
     },
     onceSettled("allow-ads", (c, paid) => {
       const { client, expiresAt } = activateGrant(db, c.get("grantId"), paid.tx);
       return {
         detail: client,
-        body: { client, adsAllowedUntil: expiresAt ? new Date(expiresAt).toISOString() : null, note: "Takes effect within seconds. Reload pages; browsers may remember the old answer for a minute.", transaction: paid.tx },
+        body: { client, adsAllowedUntil: until(expiresAt), note: "Takes effect within seconds. Reload pages; browsers may remember the old answer for a minute.", transaction: paid.tx },
       };
     }),
     charge("Let ads through for one device", (s) => s.allowAdsPrice),
     (c) => {
       const { lastInsertRowid } = db.prepare("INSERT INTO grants (client, created_at, hours, source, status) VALUES (?, ?, ?, 'paid', 'pending')")
         .run(c.get("target"), Date.now(), c.get("hours"));
+      c.set("grantId", Number(lastInsertRowid));
+      return c.json({ status: "waiting for settlement" }); // replaced in onceSettled
+    });
+
+  // ---- Paid: an advertiser has its own domain unblocked for every device ------------------------------------------
+  app.post("/v1/unblock",
+    async (c, next) => {
+      const s = c.get("settings");
+      if (!s.siteAdsEnabled) return c.json({ error: "Unblocking a domain for payment is switched off" }, 403);
+      const site = (c.req.query("domain") ?? "").trim().toLowerCase().replace(/\.$/, "");
+      if (!isDomain(site)) throw new BadRequest("Name the domain to unblock, such as ?domain=ads.example.com");
+      const verdict = await checkName(db, site);
+      if (!verdict) return c.json({ error: "Cannot check this domain right now. Nothing was charged." }, 503);
+      if (verdict === "open") return c.json({ error: "This domain is not blocked here. Nothing was charged." }, 404);
+      if (verdict !== "blocked") return c.json({ error: "This domain is not for sale. Nothing was charged." }, 403);
+      c.set("site", site);
+      c.set("hours", s.siteAdsHours);
+      await next();
+      markUnsettled(c);
+    },
+    onceSettled("unblock", (c, paid) => {
+      const { domain, expiresAt } = activateGrant(db, c.get("grantId"), paid.tx);
+      return {
+        detail: domain!,
+        body: { domain, unblockedUntil: until(expiresAt), note: "Covers subdomains, except those that blocklists against malware and fraud warn about. Takes effect within seconds.", transaction: paid.tx },
+      };
+    }),
+    charge("Unblock one ad domain for every device on this network", (s) => s.siteAdsPrice),
+    (c) => {
+      const { lastInsertRowid } = db.prepare("INSERT INTO grants (client, domain, created_at, hours, source, status) VALUES ('site', ?, ?, ?, 'paid', 'pending')")
+        .run(c.get("site"), Date.now(), c.get("hours"));
       c.set("grantId", Number(lastInsertRowid));
       return c.json({ status: "waiting for settlement" }); // replaced in onceSettled
     });

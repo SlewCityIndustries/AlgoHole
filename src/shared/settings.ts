@@ -16,6 +16,9 @@ export interface Settings {
   allowAdsPrice: string;
   allowAdsHours: number;
   allowAdsTarget: "self" | "any";
+  siteAdsEnabled: boolean;
+  siteAdsPrice: string;
+  siteAdsHours: number;
 }
 
 type Check = (v: unknown) => unknown;
@@ -49,6 +52,9 @@ const DEFINITIONS: Record<keyof Settings, [string, string, Check]> = {
   allowAdsPrice: ["ALLOW_ADS_PRICE", "0.01", price],
   allowAdsHours: ["ALLOW_ADS_HOURS", "24", number(0, 87_600, false)], // 0 = never ends
   allowAdsTarget: ["ALLOW_ADS_TARGET", "self", oneOf("self", "any")],
+  siteAdsEnabled: ["SITE_ADS_ENABLED", "false", bool],
+  siteAdsPrice: ["SITE_ADS_PRICE", "0.01", price],
+  siteAdsHours: ["SITE_ADS_HOURS", "24", number(0, 87_600, false)],
 };
 
 function check(name: keyof Settings, value: unknown, label: string): unknown {

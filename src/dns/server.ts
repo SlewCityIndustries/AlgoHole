@@ -2,7 +2,7 @@
 import { createSocket } from "node:dgram";
 import { type Socket, createServer } from "node:net";
 import { isLocalIp, plainIp } from "../shared/config.ts";
-import type { Blocklist } from "./blocklist.ts";
+import type { Blocklist, Verdict } from "./blocklist.ts";
 import { type Upstream, fitUdp, lowerTtls, withLength } from "./upstream.ts";
 import type { LocalNames } from "./local.ts";
 import { type Query, RCODE, TYPE, addressData, cnameTargets, localReply, parseQuery, typeName } from "./wire.ts";
@@ -23,6 +23,8 @@ export interface DnsDeps {
   sink: () => string;
   /** Does this client hold a valid "allow ads" pass? */
   adsAllowed: (client: string) => boolean;
+  /** Did somebody pay to have this name, or one above it, unblocked for everybody? */
+  sitePass: (name: string) => boolean;
   onQuery: () => void;
   onBlocked: (e: { client: string; domain: string; qtype: string }) => void;
 }
@@ -53,15 +55,24 @@ export async function answer(message: Buffer, client: string, deps: DnsDeps): Pr
 
   const verdict = deps.blocklist.check(q.name);
   const pass = deps.adsAllowed(client);
-  if (verdict.blocked && !pass) return block();
+  const paidFor = (name: string, v: Verdict) => !v.fixed && deps.sitePass(name);
+  const sitePass = verdict.blocked && paidFor(q.name, verdict);
+  if (verdict.blocked && !pass && !sitePass) return block();
 
   let reply: Buffer;
   try { reply = await deps.upstream.resolve(q); } catch { return localReply(q, RCODE.SERVFAIL); }
 
   // Trackers hide behind innocent names: metrics.shop.example -> CNAME -> tracker.example
   let isAd = verdict.blocked;
-  if (!isAd && !verdict.allowed) isAd = cnameTargets(reply).some((name) => deps.blocklist.check(name).blocked);
-  if (isAd && !pass) return block();
+  if (!verdict.allowed) {
+    for (const name of cnameTargets(reply)) {
+      const target = deps.blocklist.check(name);
+      if (!target.blocked) continue;
+      isAd = true;
+      // A site pass covers the ad servers its name leads to, but nothing protective lists warn about.
+      if (!pass && (target.fixed || !(sitePass || paidFor(name, target)))) return block();
+    }
+  }
   if (isAd) lowerTtls(reply, (ttl) => Math.min(ttl, ALLOWED_AD_TTL));
   return reply;
 }

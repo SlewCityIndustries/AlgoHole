@@ -134,7 +134,9 @@ async function showBlocking() {
   $("lists").replaceChildren(...lists.map((l) => {
     const on = el("input", { type: "checkbox", checked: Boolean(l.enabled), ariaLabel: `Use ${l.url}` });
     on.onchange = () => run(() => api("PUT", `lists/${l.id}`, { enabled: on.checked }));
-    return row(on, l.url, l.domains?.toLocaleString(), l.error ? `Failed: ${l.error}` : time(l.updated_at) || "Waiting",
+    const sale = el("input", { type: "checkbox", checked: Boolean(l.for_sale), ariaLabel: `Names on ${l.url} can be unblocked for payment` });
+    sale.onchange = () => run(() => api("PUT", `lists/${l.id}`, { forSale: sale.checked }));
+    return row(on, sale, l.url, l.domains?.toLocaleString(), l.error ? `Failed: ${l.error}` : time(l.updated_at) || "Waiting",
       button("Remove", async () => { await api("DELETE", `lists/${l.id}`); await showBlocking(); }));
   }));
 }
@@ -158,7 +160,7 @@ async function showPasses() {
   $("grants").replaceChildren(...(await api("GET", "grants")).map((g) => {
     const over = g.status === "active" && g.expires_at && g.expires_at < Date.now();
     const act = (label, method, path) => button(label, async () => { await api(method, path); await showPasses(); });
-    return row(g.client, over ? "Ended" : STATUS[g.status], g.status === "active" ? time(g.expires_at) || "No end" : "", g.source === "paid" ? "Paid" : "You", txLink(g.tx),
+    return row(g.domain ? `All, for ${g.domain}` : g.client, over ? "Ended" : STATUS[g.status], g.status === "active" ? time(g.expires_at) || "No end" : "", g.source === "paid" ? "Paid" : "You", txLink(g.tx),
       g.status === "active" && !over ? act("Stop", "DELETE", `grants/${g.id}`) : g.status === "unsettled" ? act("Activate", "POST", `grants/${g.id}/activate`) : "");
   }));
 }
@@ -176,7 +178,7 @@ async function showSales() {
   if (pay?.developerFee) lines.push(`On top of each Algorand sale, the buyer also sends ${amount(pay.developerFee.amount, { decimals: 6, currency: "USDC" })} to AlgoHole's developer, ${pay.developerFee.payTo}.`);
   $("wallet").replaceChildren(...(lines.length ? lines : ["Payments are not set up yet."]).map((l) => el("li", { textContent: l })));
   $("sold").replaceChildren(...(await api("GET", "sales")).map((s) =>
-    row(time(s.ts), s.kind === "data" ? "Data" : "Ad pass", amount(s.amount, coinOf(s.network, s.asset)), s.payer ? `${s.payer.slice(0, 10)}…` : "", txLink(s.tx, s.network), s.detail)));
+    row(time(s.ts), { data: "Data", unblock: "Unblocked domain" }[s.kind] ?? "Ad pass", amount(s.amount, coinOf(s.network, s.asset)), s.payer ? `${s.payer.slice(0, 10)}…` : "", txLink(s.tx, s.network), s.detail)));
 }
 
 // ---- Settings ----

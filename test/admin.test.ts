@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { createAdminApp } from "../src/admin/app.ts";
 import { AdminPassword } from "../src/admin/password.ts";
+import { openDb } from "../src/shared/db.ts";
 import { sampleDb } from "./helpers.ts";
 
 const token = "correct horse battery";
@@ -116,4 +120,22 @@ test("payment addresses need the password again, and a private one", async () =>
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM settings").get()!.n, 0);
   const [status, wallets] = await put({ evmPayTo: own, password: token });
   assert.deepEqual([status, wallets.evmPayTo, wallets.payTo.source], [200, { value: own, source: "page" }, "default"]);
+});
+
+test("a database from before site passes is upgraded, and protective lists are not for sale", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "algohole-"));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const file = join(dir, "old.db");
+  const old = openDb(file);
+  old.exec("ALTER TABLE grants DROP COLUMN domain; ALTER TABLE lists DROP COLUMN for_sale; DROP TABLE name_checks;");
+  old.exec("INSERT INTO grants (client, created_at, hours, source, status) VALUES ('192.168.1.20', 1, 0, 'paid', 'active')");
+  old.close();
+  const db = openDb(file);
+  assert.deepEqual({ ...db.prepare("SELECT client, domain, status FROM grants").get() }, { client: "192.168.1.20", domain: null, status: "active" });
+  const sale = (part: string) => db.prepare("SELECT for_sale AS s FROM lists WHERE url LIKE ?").get(`%${part}%`)!.s;
+  for (const part of ["tif.txt", "fake.txt", "porn-nl", "malware-nl", "phishing-nl", "KADhosts"]) assert.equal(sale(part), 0, part);
+  for (const part of ["StevenBlack", "AdGuardSDNSFilter", "adservers", "ads-nl", "popupads"]) assert.equal(sale(part), 1, part);
+  db.exec("UPDATE lists SET for_sale = 1 WHERE url LIKE '%fake.txt'");
+  db.close();
+  assert.equal(openDb(file).prepare("SELECT for_sale AS s FROM lists WHERE url LIKE '%fake.txt'").get()!.s, 1, "the operator's choice stays");
 });

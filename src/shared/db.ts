@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { dataDir } from "./config.ts";
-import { DEFAULT_ALLOW, DEFAULT_LISTS } from "./default-lists.ts";
+import { DEFAULT_ALLOW, DEFAULT_LISTS, isProtective } from "./default-lists.ts";
 
 export type Db = DatabaseSync;
 
@@ -22,7 +22,7 @@ const SCHEMA = `
 
   CREATE TABLE IF NOT EXISTS lists (
     id INTEGER PRIMARY KEY, url TEXT NOT NULL UNIQUE, enabled INTEGER NOT NULL DEFAULT 1,
-    domains INTEGER, updated_at INTEGER, error TEXT);
+    domains INTEGER, updated_at INTEGER, error TEXT, for_sale INTEGER);
   CREATE TABLE IF NOT EXISTS rules (
     domain TEXT PRIMARY KEY, action TEXT NOT NULL CHECK (action IN ('block', 'allow')), created_at INTEGER NOT NULL);
 
@@ -30,11 +30,16 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS hosts (name TEXT NOT NULL, ip TEXT NOT NULL, PRIMARY KEY (name, ip)) WITHOUT ROWID;
 
   -- "Allow ads" passes. client is an IP address or 'all'. expires_at NULL = no end.
+  -- client 'site' = one domain, unblocked for every device because somebody paid for it ("site pass")
   -- pending: payment not settled yet; unsettled: settlement failed or its result is unknown
   CREATE TABLE IF NOT EXISTS grants (
     id INTEGER PRIMARY KEY, client TEXT NOT NULL, created_at INTEGER NOT NULL, hours REAL NOT NULL,
     expires_at INTEGER, source TEXT NOT NULL CHECK (source IN ('paid', 'admin')),
-    status TEXT NOT NULL CHECK (status IN ('pending', 'active', 'unsettled', 'revoked')), tx TEXT);
+    status TEXT NOT NULL CHECK (status IN ('pending', 'active', 'unsettled', 'revoked')), tx TEXT, domain TEXT);
+
+  -- Only the DNS service knows the blocklists. The payment service leaves a name here and gets the answer within a second or so.
+  -- verdict: 'blocked' = can be unblocked for payment, 'fixed' = blocked and not for sale, 'open' = not blocked
+  CREATE TABLE IF NOT EXISTS name_checks (domain TEXT PRIMARY KEY, asked_at INTEGER NOT NULL, verdict TEXT) WITHOUT ROWID;
 
   -- One row per settled payment. tx is unique, so one payment can never buy two things.
   CREATE TABLE IF NOT EXISTS sales (
@@ -51,6 +56,10 @@ export function openDb(file = join(dataDir(), "algohole.db"), busyMs = 5000): Db
   db.exec("PRAGMA busy_timeout = 10000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;");
   transaction(db, () => {
     db.exec(SCHEMA);
+    // Databases from before site passes
+    const has = (table: string, column: string) => db.prepare("SELECT 1 FROM pragma_table_info(?) WHERE name = ?").get(table, column) !== undefined;
+    if (!has("grants", "domain")) db.exec("ALTER TABLE grants ADD COLUMN domain TEXT");
+    if (!has("lists", "for_sale")) db.exec("ALTER TABLE lists ADD COLUMN for_sale INTEGER");
     if (getMeta(db, "initialised") === undefined) {
       const add = db.prepare("INSERT OR IGNORE INTO lists (url) VALUES (?)");
       for (const url of DEFAULT_LISTS) add.run(url);
@@ -58,6 +67,10 @@ export function openDb(file = join(dataDir(), "algohole.db"), busyMs = 5000): Db
       for (const name of DEFAULT_ALLOW) allow.run(name, Date.now());
       setMeta(db, "initialised", true);
       setMeta(db, "salt", randomBytes(32).toString("hex")); // for pseudonyms in sold data
+    }
+    const sellable = db.prepare("UPDATE lists SET for_sale = ? WHERE id = ?");
+    for (const { id, url } of db.prepare("SELECT id, url FROM lists WHERE for_sale IS NULL").all() as { id: number; url: string }[]) {
+      sellable.run(isProtective(url) ? 0 : 1, id);
     }
   });
   db.exec(`PRAGMA busy_timeout = ${busyMs}`);
@@ -116,15 +129,15 @@ export function eventWhere(f: EventFilter): { sql: string; args: (string | numbe
   return { sql: parts.join(" AND "), args };
 }
 
-/** Start an "allow ads" pass, or extend the client's current one. Call inside a transaction. */
-export function activateGrant(db: Db, id: number, tx: string | null = null): { client: string; expiresAt: number | null } {
-  const grant = db.prepare("SELECT client, hours FROM grants WHERE id = ?").get(id) as { client: string; hours: number };
+/** Start a pass, or extend the current one of that device or domain. Call inside a transaction. */
+export function activateGrant(db: Db, id: number, tx: string | null = null): { client: string; domain: string | null; expiresAt: number | null } {
+  const grant = db.prepare("SELECT client, domain, hours FROM grants WHERE id = ?").get(id) as { client: string; domain: string | null; hours: number };
   const now = Date.now();
   const current = db.prepare(`SELECT MAX(COALESCE(expires_at, 9e15)) AS until FROM grants
-    WHERE client = ? AND status = 'active' AND (expires_at IS NULL OR expires_at > ?)`)
-    .get(grant.client, now) as { until: number | null };
+    WHERE client = ? AND domain IS ? AND status = 'active' AND (expires_at IS NULL OR expires_at > ?)`)
+    .get(grant.client, grant.domain, now) as { until: number | null };
   const forever = grant.hours === 0 || (current.until ?? 0) >= 9e15;
   const expiresAt = forever ? null : Math.round(Math.max(now, current.until ?? 0) + grant.hours * 3_600_000);
   db.prepare("UPDATE grants SET status = 'active', expires_at = ?, tx = COALESCE(?, tx) WHERE id = ?").run(expiresAt, tx, id);
-  return { client: grant.client, expiresAt };
+  return { client: grant.client, domain: grant.domain, expiresAt };
 }

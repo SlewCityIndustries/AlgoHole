@@ -136,6 +136,33 @@ test("ad passes: off by default, then per device, adding up", async (t) => {
   assert.equal((await buy("/v1/allow-ads?client=8.8.8.8", "POST")).status, 400);
 });
 
+test("advertisers can pay to unblock their own domain, if it is for sale", async (t) => {
+  const { db, buy, grants, sales, calls } = await setup(t, {}, "203.0.113.9");
+  assert.equal((await buy("/v1/unblock?domain=ads.example.com", "POST")).status, 403, "off by default");
+  writeSettings(db, { siteAdsEnabled: true, siteAdsPrice: "0.5" });
+  // Stands in for the DNS service.
+  const verdicts: Record<string, string> = { "ads.example.com": "blocked", "virus.example.com": "fixed" };
+  const dns = setInterval(() => {
+    for (const { domain } of db.prepare("SELECT domain FROM name_checks WHERE verdict IS NULL").all() as { domain: string }[]) {
+      db.prepare("UPDATE name_checks SET verdict = ? WHERE domain = ?").run(verdicts[domain] ?? "open", domain);
+    }
+  }, 20);
+  t.after(() => clearInterval(dns));
+  for (const [query, status] of [["", 400], ["?domain=com", 400], ["?domain=news.example.com", 404], ["?domain=virus.example.com", 403]] as const) {
+    assert.equal((await buy(`/v1/unblock${query}`, "POST")).status, status, query);
+  }
+  assert.equal(calls.verify, 0, "nothing was charged so far");
+
+  const res = await buy("/v1/unblock?domain=ADS.example.com.", "POST");
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).domain, "ads.example.com");
+  await buy("/v1/unblock?domain=ads.example.com", "POST");
+  const hours = (Math.max(...grants().map((g) => g.expires_at!)) - Date.now()) / 3_600_000;
+  assert.ok(Math.abs(hours - 48) < 0.1, "a second payment adds time");
+  assert.ok(grants().every((g) => g.client === "site" && g.status === "active"), "never a pass for devices");
+  assert.deepEqual(sales().map((s) => [s.kind, s.amount, s.detail]), Array(2).fill(["unblock", "500000", "ads.example.com"]));
+});
+
 test("a caller from the internet cannot buy a pass for itself", async (t) => {
   const { db, buy } = await setup(t, {}, "203.0.113.9");
   writeSettings(db, { allowAdsEnabled: true });

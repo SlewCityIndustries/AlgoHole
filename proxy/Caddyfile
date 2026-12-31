@@ -1,4 +1,4 @@
-# The built-in reverse proxy: lets buyers on the internet reach the data for sale, and nothing else.
+# The built-in reverse proxy: lets buyers on the internet reach what is for sale to them, and nothing else.
 # It gets and renews the certificate by itself. deploy.sh starts it once PUBLIC_DOMAIN is set in .env.
 {
 	admin off
@@ -13,12 +13,12 @@
 		}
 	}
 
-	@offered path / /v1/data
+	@offered path / /v1/data /v1/unblock
 	handle @offered {
 		reverse_proxy pay:8402
 	}
 
-	# No ad passes from outside: with ALLOW_ADS_TARGET=any a stranger could switch off blocking for everybody.
+	# No passes for devices from outside: with ALLOW_ADS_TARGET=any a stranger could switch off blocking for everybody.
 	handle {
 		respond 404
 	}

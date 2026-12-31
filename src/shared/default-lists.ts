@@ -27,5 +27,9 @@ export const DEFAULT_LISTS = [
   "https://blocklistproject.github.io/Lists/alt-version/abuse-nl.txt",
 ];
 
+/** Lists against malware, fraud, adult sites and the like, going by their address: names on them are never unblocked for payment. */
+export const isProtective = (url: string) =>
+  /malware|phishing|ransom|scam|fraud|abuse|badware|threat|fake|[/.-]tif\b|kadhosts|redirect|porn|adult|nsfw|gambl|drugs/i.test(url);
+
 // Some of these lists block names that phones need for push notifications, so new installations allow them.
 export const DEFAULT_ALLOW = ["fcm.googleapis.com", "firebaseinstallations.googleapis.com"];

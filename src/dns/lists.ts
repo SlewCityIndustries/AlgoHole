@@ -12,7 +12,7 @@ const REFRESH_MS = 24 * 3_600_000;
 const RETRY_MS = 10 * 60_000;
 const MAX_BYTES = 500 * 1024 * 1024;
 
-interface ListRow { id: number; url: string; enabled: number; updated_at: number | null }
+interface ListRow { id: number; url: string; enabled: number; updated_at: number | null; for_sale: number }
 const readList = (file: string) => parseList(createReadStream(file, { encoding: "utf8" }));
 const count = (l: ParsedList) => l.exact.length + l.suffix.length + l.patterns.length;
 
@@ -41,7 +41,7 @@ export class ListManager {
     force ||= this.#again;
     this.#again = false;
     try {
-      const rows = this.#db.prepare("SELECT id, url, enabled, updated_at FROM lists ORDER BY id").all() as unknown as ListRow[];
+      const rows = this.#db.prepare("SELECT id, url, enabled, updated_at, for_sale FROM lists ORDER BY id").all() as unknown as ListRow[];
       const enabled = rows.filter((r) => r.enabled);
       await this.#load(enabled);            // use the copies on disk first, then look for newer ones
       let changed = false;
@@ -59,11 +59,12 @@ export class ListManager {
 
   async #load(rows: ListRow[], force = false): Promise<void> {
     const present = rows.filter((r) => existsSync(this.#file(r.id)));
-    const key = present.map((r) => `${r.id} ${r.url}`).join("\n");
+    const key = present.map((r) => `${r.id} ${r.url} ${r.for_sale}`).join("\n");
     if (key === this.#loaded && !force) return;
     const lists: ParsedList[] = [];
-    for (const row of present) lists.push(await readList(this.#file(row.id)));
-    await this.#blocklist.setLists(lists);
+    const protective: ParsedList[] = [];
+    for (const row of present) (row.for_sale ? lists : protective).push(await readList(this.#file(row.id)));
+    await this.#blocklist.setLists(lists, protective);
     this.#loaded = key;
     console.log(`Blocking ${this.#blocklist.size} names from ${present.length} lists`);
   }

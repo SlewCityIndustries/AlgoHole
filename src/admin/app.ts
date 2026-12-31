@@ -9,6 +9,7 @@ import { secureHeaders } from "hono/secure-headers";
 import { type Db, type EventRow, activateGrant, eventWhere, getMeta, setMeta, transaction } from "../shared/db.ts";
 import { today } from "../shared/config.ts";
 import { isDomain, ruleRegex } from "../dns/blocklist.ts";
+import { isProtective } from "../shared/default-lists.ts";
 import { isHostName } from "../dns/local.ts";
 import { readSettings, writeSettings } from "../shared/settings.ts";
 import { type WalletName, readWallets, writeWallets } from "../pay/wallets.ts";
@@ -172,14 +173,15 @@ export function createAdminApp({ db, password, caFile }: { db: Db; password: Adm
   app.post("/api/lists", async (c) => {
     const { url } = await body(c);
     need(typeof url === "string" && /^https?:\/\//.test(url) && URL.canParse(url), "Enter the list's web address");
-    db.prepare("INSERT OR IGNORE INTO lists (url) VALUES (?)").run(url as string);
+    db.prepare("INSERT OR IGNORE INTO lists (url, for_sale) VALUES (?, ?)").run(url as string, isProtective(url as string) ? 0 : 1);
     return c.json({ ok: true });
   });
   app.post("/api/lists/refresh", (c) => { setMeta(db, "refresh_lists", Date.now()); return c.json({ ok: true }); });
   app.put("/api/lists/:id", async (c) => {
-    const { enabled } = await body(c);
-    need(typeof enabled === "boolean", "enabled must be true or false");
-    db.prepare("UPDATE lists SET enabled = ? WHERE id = ?").run(enabled ? 1 : 0, c.req.param("id"));
+    const { enabled, forSale } = await body(c);
+    need([enabled, forSale].some((v) => v !== undefined) && [enabled, forSale].every((v) => v === undefined || typeof v === "boolean"), "enabled and forSale must be true or false");
+    if (enabled !== undefined) db.prepare("UPDATE lists SET enabled = ? WHERE id = ?").run(enabled ? 1 : 0, c.req.param("id"));
+    if (forSale !== undefined) db.prepare("UPDATE lists SET for_sale = ? WHERE id = ?").run(forSale ? 1 : 0, c.req.param("id"));
     return c.json({ ok: true });
   });
   app.delete("/api/lists/:id", (c) => { db.prepare("DELETE FROM lists WHERE id = ?").run(c.req.param("id")); return c.json({ ok: true }); });
@@ -231,10 +233,10 @@ export function createAdminApp({ db, password, caFile }: { db: Db; password: Adm
     });
     return c.json({ ok: true });
   });
-  // Bought hours add up over several rows, so stopping a device's pass stops all of them.
+  // Bought hours add up over several rows, so stopping the pass of a device or domain stops all of them.
   app.delete("/api/grants/:id", (c) => {
     db.prepare(`UPDATE grants SET status = 'revoked'
-      WHERE id = ?1 OR (status = 'active' AND client = (SELECT client FROM grants WHERE id = ?1))`).run(c.req.param("id"));
+      WHERE id = ?1 OR (status = 'active' AND client = (SELECT client FROM grants WHERE id = ?1) AND domain IS (SELECT domain FROM grants WHERE id = ?1))`).run(c.req.param("id"));
     return c.json({ ok: true });
   });
 

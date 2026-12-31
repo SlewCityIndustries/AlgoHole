@@ -2,6 +2,7 @@
 //
 //   BUYER_MNEMONIC="25 words ..." node examples/buy.ts data "domain=doubleclick.net&kind=http"
 //   BUYER_EVM_KEY=0x...           node examples/buy.ts allow-ads
+//   BUYER_EVM_KEY=0x...           node examples/buy.ts unblock "domain=ads.example.com"
 //
 // BUYER_MNEMONIC pays on Algorand, BUYER_EVM_KEY on Base (or the chain in EVM_NETWORK). The account needs USDC,
 // but no ALGO or ETH: the facilitator pays network fees. This spends real money unless X402_NETWORK=testnet.
@@ -49,7 +50,7 @@ const client = x402Client.fromConfig({ schemes, spendControls: { allowedAssets }
 
 // This fetch does the whole exchange: call, get 402, sign, call again with the payment.
 const paidFetch = wrapFetchWithPayment(fetch, client);
-const res = await paidFetch(`${base}/v1/${what}${query && `?${query}`}`, { method: what === "allow-ads" ? "POST" : "GET" });
+const res = await paidFetch(`${base}/v1/${what}${query && `?${query}`}`, { method: what === "data" ? "GET" : "POST" });
 console.log(JSON.stringify(await res.json(), null, 2));
 
 const receipt = res.headers.get("payment-response");
